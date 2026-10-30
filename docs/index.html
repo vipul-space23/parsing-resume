@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume Parser</title>
+<meta name="description" content="Turn any resume (PDF, Word, text or a scan) into structured data, statistics and improvement advice. Layout-aware rules with an optional small local language model.">
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #161b26; --muted: #5d6676; --line: #e2e5eb;
+  --accent: #2f5bea; --accent-ink: #ffffff; --accent-soft: #e9eeff; --code: #f0f2f6;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1016; --panel: #151a22; --ink: #e8ebf1; --muted: #98a2b3; --line: #252b36;
+    --accent: #7c9bff; --accent-ink: #0b1020; --accent-soft: #1b2340; --code: #1b212b;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif; }
+a { color: var(--accent); }
+img { max-width: 100%; display: block; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+nav { display: flex; align-items: center; gap: 18px; padding: 18px 0; flex-wrap: wrap; }
+nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; color: var(--ink); text-decoration: none; margin-right: auto; }
+.logo { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+nav a.link { color: var(--muted); text-decoration: none; font-size: 15px; }
+nav a.link:hover { color: var(--ink); }
+
+.hero { padding: 48px 0 28px; text-align: center; }
+.hero h1 { font-size: clamp(32px, 5vw, 50px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -.02em; }
+.hero p.lead { font-size: 19px; color: var(--muted); max-width: 680px; margin: 0 auto 26px; }
+.cta { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 11px 20px; border-radius: 10px; font-weight: 600; text-decoration: none; border: 1px solid var(--line);
+  color: var(--ink); background: var(--panel); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn:hover { filter: brightness(1.06); }
+.badges { margin-top: 18px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.badges span { font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; }
+
+.shot { margin: 34px auto 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--line);
+  box-shadow: 0 10px 40px rgba(16, 24, 40, .14); }
+section { padding: 56px 0 8px; }
+h2 { font-size: 28px; margin: 0 0 8px; letter-spacing: -.01em; }
+.sub { color: var(--muted); margin: 0 0 26px; max-width: 720px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.card h3 { margin: 0 0 6px; font-size: 17px; }
+.card p { margin: 0; color: var(--muted); font-size: 15px; }
+.icon { width: 34px; height: 34px; border-radius: 9px; background: var(--accent-soft); color: var(--accent);
+  display: grid; place-items: center; margin-bottom: 12px; font-weight: 700; }
+
+.steps { counter-reset: s; display: grid; gap: 12px; }
+.step { display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: start; }
+.step::before { counter-increment: s; content: counter(s); width: 34px; height: 34px; border-radius: 50%; background: var(--accent);
+  color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; }
+.step b { display: block; }
+.step span { color: var(--muted); font-size: 15px; }
+
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
+.gallery figure { margin: 0; }
+.gallery img { border-radius: 12px; border: 1px solid var(--line); }
+.gallery figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+
+.table { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--panel); border-radius: 12px; overflow: hidden; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; }
+td.n { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.note { color: var(--muted); font-size: 14px; margin-top: 12px; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; overflow-x: auto;
+  font: 14px/1.55 Consolas, "Cascadia Code", Menlo, monospace; margin: 0 0 14px; }
+code { font-family: Consolas, "Cascadia Code", Menlo, monospace; font-size: .92em; background: var(--code); padding: 1px 6px; border-radius: 5px; }
+pre code { background: none; padding: 0; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
+ul.limits { padding-left: 20px; color: var(--muted); }
+ul.limits li { margin-bottom: 6px; }
+footer { padding: 46px 0 40px; color: var(--muted); font-size: 14px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><span class="logo">CV</span>Resume Parser</a>
+    <a class="link" href="#features">Features</a>
+    <a class="link" href="#how">How it works</a>
+    <a class="link" href="#results">Results</a>
+    <a class="link" href="#start">Get started</a>
+    <a class="link" href="__REPO_URL__">GitHub</a>
+  </nav>
+
+  <header class="hero">
+    <h1>Read any resume.<br>Get clean data and honest feedback.</h1>
+    <p class="lead">Drop in a PDF, Word file, text file or a scan. Get the person's profile, work history, education and skills as
+      structured JSON, plus a completeness score, a career timeline and concrete suggestions. Runs entirely on your machine.</p>
+    <div class="cta">
+      <a class="btn primary" href="demo.html">Try the interactive preview</a>
+      <a class="btn" href="__REPO_URL__">View the code</a>
+    </div>
+    <div class="badges"><span>Python</span><span>No cloud API needed</span><span>English &amp; French</span><span>MIT licence</span></div>
+    <img class="shot" src="screenshots/overview.png" alt="The web interface showing a parsed resume: profile, contact details, experience timeline and skills" width="1280" height="1500">
+  </header>
+
+  <section id="features">
+    <h2>What it does</h2>
+    <p class="sub">Built for real resumes: two-column templates, sidebars, tables, French and English headings, and scanned pages.</p>
+    <div class="grid">
+      <div class="card"><div class="icon">1</div><h3>Structured extraction</h3>
+        <p>Name, title, email, phone, links, location, summary, positions with ISO dates and bullets, education with degree level, skills, languages, certifications, projects.</p></div>
+      <div class="card"><div class="icon">2</div><h3>Layout-aware</h3>
+        <p>Reads fonts and positions from the file to find columns, sidebars and section headers, instead of guessing from flat text.</p></div>
+      <div class="card"><div class="icon">3</div><h3>Optional small LLM</h3>
+        <p>A 1.5B-parameter local model fixes the fields rules find hardest. Every answer must be copied from the resume, so it cannot invent content.</p></div>
+      <div class="card"><div class="icon">4</div><h3>Insights and advice</h3>
+        <p>Completeness score, career timeline with gaps, skills backed by experience, share of quantified bullets, and a to-do list.</p></div>
+      <div class="card"><div class="icon">5</div><h3>Many formats</h3>
+        <p>PDF, DOCX, TXT, Markdown, RTF, ODT, HTML, and scanned PDFs or images through Tesseract OCR.</p></div>
+      <div class="card"><div class="icon">6</div><h3>Ready to deploy</h3>
+        <p>Web interface, HTTP API, command line, Python library, Dockerfile and a test suite.</p></div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="sub">Rules do the heavy lifting; the language model is only asked narrow questions, and only when it helps.</p>
+    <div class="two">
+      <div class="steps">
+        <div class="step"><div><b>Extract</b><span>Words with their font, size and position come out of the PDF or Word file; scans go through OCR.</span></div></div>
+        <div class="step"><div><b>Lay out</b><span>Columns are found from the whitespace gutters; label sidebars and skill grids are put back in reading order.</span></div></div>
+        <div class="step"><div><b>Find sections</b><span>A multilingual heading vocabulary plus typography decide what is a section header.</span></div></div>
+        <div class="step"><div><b>Split entries</b><span>Each job or degree is separated by the repeating style of its first line, by its dates, or by structure.</span></div></div>
+        <div class="step"><div><b>Read fields</b><span>Dates become ISO months; titles, employers, degrees, schools and places are told apart.</span></div></div>
+        <div class="step"><div><b>Refine (optional)</b><span>The local model corrects school, degree and field of study, with every answer checked against the source text.</span></div></div>
+        <div class="step"><div><b>Analyse</b><span>Statistics, a 15-point checklist and suggestions are computed from the result.</span></div></div>
+      </div>
+      <img src="screenshots/insights.png" alt="The Insights tab: completeness score, career timeline, skill charts and checklist" style="border-radius:12px;border:1px solid var(--line)" width="1280" height="1880">
+    </div>
+  </section>
+
+  <section id="screens">
+    <h2>Screenshots</h2>
+    <p class="sub">Follows your system's light or dark theme. Several resumes can be parsed in one session.</p>
+    <div class="gallery">
+      <figure><img src="screenshots/overview-light.png" alt="Overview tab in the light theme" width="1280" height="1200" loading="lazy"><figcaption>Overview, light theme</figcaption></figure>
+      <figure><img src="screenshots/json.png" alt="JSON tab with copy and download buttons" width="1280" height="900" loading="lazy"><figcaption>The raw JSON, ready to copy or download</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="results">
+    <h2>Tested on real resumes</h2>
+    <p class="sub">Run over a public Kaggle dataset of 2,484 anonymised resumes in 24 job categories, plus a set of designed templates.</p>
+    <div class="table"><table>
+      <thead><tr><th>Measure</th><th class="n">Result</th></tr></thead>
+      <tbody>
+        <tr><td>Resumes processed without error</td><td class="n">2,483 of 2,484</td></tr>
+        <tr><td>Experience found</td><td class="n">100%</td></tr>
+        <tr><td>Positions with a title / dates / bullet points</td><td class="n">96% / 94% / 97%</td></tr>
+        <tr><td>Education entries with an institution (rules only)</td><td class="n">93%</td></tr>
+        <tr><td>Education entries with an institution (with the model, 240-resume sample)</td><td class="n">97%</td></tr>
+        <tr><td>Average time per resume, rules only / with the model on a laptop GPU</td><td class="n">~1.5 s / ~5.5 s</td></tr>
+      </tbody>
+    </table></div>
+    <p class="note">These figures show that a value was found, not that it is correct. Hand-checking samples, about nine in ten positions and
+      roughly five in six education entries (with the model) were fully right. There is no labelled benchmark yet, so treat the output as a
+      draft for a person to review rather than a basis for automatic decisions.</p>
+  </section>
+
+  <section id="start">
+    <h2>Get started</h2>
+    <p class="sub">Python 3.9 or newer. On Windows you can simply double-click <code>run.bat</code>.</p>
+    <div class="two">
+      <div>
+        <pre><code>git clone __REPO_URL__.git
+cd resume-parser
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
+venv\Scripts\waitress-serve --listen=127.0.0.1:8000 app:app</code></pre>
+        <p class="note">Then open <code>http://localhost:8000</code>. For the language model add
+          <code>pip install -r requirements-llm.txt</code> and set <code>CV_LLM_BACKEND=local</code>.</p>
+      </div>
+      <div>
+        <pre><code># command line
+python cvparsing.py resume.pdf --llm
+
+# HTTP API
+curl -F "file=@resume.pdf" http://localhost:8000/parse
+
+# Python
+from cvparsing import parse_resume
+from cv_insights import analyze
+result = parse_resume("resume.pdf")
+insights = analyze(result)</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Limits</h2>
+    <ul class="limits">
+      <li>Tuned mainly for English and French; other languages get heading and date support only, and right-to-left scripts are not handled.</li>
+      <li>Education typed as a single unformatted line is the least reliable field without the model.</li>
+      <li>Scans lose bold and font size, so sections are found less reliably than in digital files.</li>
+      <li>The completeness score is a checklist of what recruiters expect to see. It does not rate the candidate.</li>
+    </ul>
+  </section>
+
+  <footer>
+    Resume Parser · MIT licence · <a href="__REPO_URL__">Source on GitHub</a> · <a href="demo.html">Interactive preview</a>
+  </footer>
+</div>
+</body>
+</html>

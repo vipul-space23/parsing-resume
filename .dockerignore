@@ -1,0 +1,9 @@
+*
+!cvparsing.py
+!llm_refiner.py
+!app.py
+!cv_insights.py
+!ui
+!ui/**
+!requirements.txt
+!requirements-llm.txt

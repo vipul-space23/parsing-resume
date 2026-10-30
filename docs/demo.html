@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume Parser - online preview</title>
+<style>
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --ink: #1c2330; --muted: #667085; --line: #e3e6ec;
+  --accent: #2f5bea; --accent-ink: #ffffff; --accent-soft: #e9eeff; --chip: #eef1f6;
+  --ok: #18794e; --ok-soft: #e3f5ec; --warn: #9a5b00; --warn-soft: #fff3d6; --bad: #b42318; --bad-soft: #fde8e6;
+  --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 16px rgba(16,24,40,.06);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1218; --panel: #171b23; --ink: #e8ebf1; --muted: #98a2b3; --line: #262c38;
+    --accent: #7c9bff; --accent-ink: #0b1020; --accent-soft: #1d2540; --chip: #222835;
+    --ok: #5fd39c; --ok-soft: #12301f; --warn: #f3c267; --warn-soft: #3a2c0c; --bad: #ff8a80; --bad-soft: #3a1512;
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 6px 20px rgba(0,0,0,.35);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif; }
+h1, h2, h3, p { margin: 0; }
+button { font: inherit; cursor: pointer; }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 56px; }
+
+header.top { display: flex; align-items: center; gap: 14px; padding: 22px 0 18px; flex-wrap: wrap; }
+.logo { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-weight: 700; letter-spacing: -.5px; }
+header.top h1 { font-size: 20px; font-weight: 650; }
+header.top .sub { color: var(--muted); font-size: 13px; }
+.status { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { font-size: 12px; padding: 4px 10px; border-radius: 999px; background: var(--chip); color: var(--muted); white-space: nowrap; }
+.pill.on { background: var(--ok-soft); color: var(--ok); }
+.pill.off { background: var(--bad-soft); color: var(--bad); }
+
+.layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+.side { padding: 18px; position: sticky; top: 16px; }
+@media (max-width: 900px) { .side { position: static; } }
+
+.drop { border: 2px dashed var(--line); border-radius: 12px; padding: 26px 16px; text-align: center;
+  transition: border-color .15s, background .15s; cursor: pointer; }
+.drop:hover, .drop.over, .drop:focus-visible { border-color: var(--accent); background: var(--accent-soft); outline: none; }
+.drop .big { font-weight: 600; margin-bottom: 4px; }
+.drop .small { color: var(--muted); font-size: 13px; }
+.drop svg { width: 34px; height: 34px; stroke: var(--accent); margin-bottom: 8px; }
+.opt { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; font-size: 14px; }
+.opt input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
+.opt .hint { display: block; color: var(--muted); font-size: 12.5px; }
+.opt.disabled { opacity: .55; }
+
+.history { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
+.history h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 8px; }
+.history ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.history button { width: 100%; text-align: left; background: none; border: 0; color: var(--ink); padding: 7px 9px;
+  border-radius: 8px; display: flex; gap: 8px; align-items: baseline; }
+.history button:hover { background: var(--chip); }
+.history button.active { background: var(--accent-soft); color: var(--accent); }
+.history .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.history .t { color: var(--muted); font-size: 12px; }
+.history .err { color: var(--bad); }
+
+.main { min-height: 420px; }
+.empty { padding: 70px 24px; text-align: center; color: var(--muted); }
+.empty h2 { color: var(--ink); font-size: 18px; margin-bottom: 6px; }
+.busy { padding: 70px 24px; text-align: center; color: var(--muted); }
+.spinner { width: 30px; height: 30px; border: 3px solid var(--line); border-top-color: var(--accent); border-radius: 50%;
+  margin: 0 auto 14px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.error { margin: 20px; padding: 14px 16px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); }
+
+.tabs { display: flex; align-items: center; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.tabs .tab { background: none; border: 0; padding: 7px 14px; border-radius: 8px; color: var(--muted); font-weight: 550; }
+.tabs .tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+.tabs .spacer { flex: 1; }
+.btn { background: var(--panel); border: 1px solid var(--line); color: var(--ink); padding: 6px 12px; border-radius: 8px; font-size: 13.5px; }
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+
+.profile { padding: 22px 24px 18px; border-bottom: 1px solid var(--line); display: flex; gap: 18px; flex-wrap: wrap; }
+.avatar { width: 58px; height: 58px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center; font-size: 21px; font-weight: 650; flex: none; }
+.profile h2 { font-size: 23px; line-height: 1.2; }
+.profile .role { color: var(--muted); margin-top: 2px; }
+.contacts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+.contacts span, .contacts a { font-size: 13px; background: var(--chip); padding: 3px 10px; border-radius: 999px; color: var(--ink);
+  text-decoration: none; overflow-wrap: anywhere; }
+.contacts a:hover { color: var(--accent); }
+.stats { display: flex; gap: 22px; margin-left: auto; align-self: center; flex-wrap: wrap; }
+.stat b { display: block; font-size: 20px; line-height: 1.1; }
+.stat span { font-size: 12px; color: var(--muted); }
+
+.notes { padding: 12px 24px 0; display: grid; gap: 8px; }
+.note { font-size: 13.5px; padding: 8px 12px; border-radius: 8px; background: var(--warn-soft); color: var(--warn); }
+.body { padding: 6px 24px 22px; }
+section.blk { padding-top: 20px; }
+section.blk > h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted);
+  margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+section.blk > h3 .n { background: var(--chip); border-radius: 999px; padding: 0 8px; font-size: 11.5px; letter-spacing: 0; }
+.summary { white-space: pre-wrap; }
+
+.entry { position: relative; padding: 0 0 16px 20px; border-left: 2px solid var(--line); margin-left: 5px; }
+.entry:last-child { padding-bottom: 2px; }
+.entry::before { content: ""; position: absolute; left: -6px; top: 7px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--panel); border: 2px solid var(--accent); }
+.entry.now::before { background: var(--accent); }
+.entry .head { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+.entry .ttl { font-weight: 620; }
+.entry .org { color: var(--muted); }
+.entry .when { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.entry .meta { font-size: 13px; color: var(--muted); margin-top: 1px; }
+.entry ul { margin: 6px 0 0; padding-left: 18px; }
+.entry li { margin: 2px 0; }
+.entry .desc { margin-top: 5px; }
+.missing { color: var(--bad); font-style: italic; font-weight: 500; }
+.tag { font-size: 11.5px; background: var(--ok-soft); color: var(--ok); padding: 1px 8px; border-radius: 999px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { background: var(--chip); padding: 3px 10px; border-radius: 999px; font-size: 13.5px; }
+.chips.tech span { font-size: 12px; background: var(--accent-soft); color: var(--accent); }
+.skillgroup { margin-bottom: 10px; }
+.skillgroup .gname { font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0 28px; }
+.plain { margin: 0; padding-left: 18px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 13.5px; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+pre.json { margin: 0; padding: 18px 22px; overflow: auto; max-height: 72vh; font: 12.5px/1.5 Consolas, "Cascadia Code", Menlo, monospace;
+  white-space: pre; tab-size: 2; }
+.ins { padding: 4px 24px 24px; }
+.hero { display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: center; padding-top: 20px; }
+@media (max-width: 720px) { .hero { grid-template-columns: 1fr; } }
+.ring { position: relative; width: 132px; height: 132px; }
+.ring svg { width: 132px; height: 132px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 10; }
+.ring .track { stroke: var(--chip); }
+.ring .val { stroke: var(--accent); stroke-linecap: round; }
+.ring .num { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
+.ring .num b { font-size: 34px; line-height: 1; }
+.ring .num span { font-size: 12px; color: var(--muted); }
+.hero h2 { font-size: 19px; }
+.hero p { color: var(--muted); font-size: 13.5px; margin-top: 4px; max-width: 60ch; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; margin-top: 18px; }
+.tile { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.tile b { display: block; font-size: 22px; line-height: 1.15; }
+.tile span { font-size: 12.5px; color: var(--muted); }
+.tile small { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl { position: relative; margin-top: 4px; padding-right: 18px; }
+.tl .axis { position: relative; height: 20px; margin-left: 36%; border-bottom: 1px solid var(--line); }
+.tl .axis span { position: absolute; bottom: 3px; transform: translateX(-50%); font-size: 11.5px; color: var(--muted); }
+.tl .row { display: grid; grid-template-columns: 36% 1fr; align-items: center; min-height: 30px; }
+.tl .lab { padding-right: 12px; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl .lab small { color: var(--muted); }
+.tl .track { position: relative; height: 30px; background-image: linear-gradient(to right, var(--line) 1px, transparent 1px); }
+.tl .bar { position: absolute; top: 8px; height: 14px; min-width: 6px; border-radius: 4px; background: var(--accent); opacity: .55; }
+.tl .bar.now { opacity: 1; }
+.tl .bar:hover, .hbar .fill:hover { outline: 2px solid var(--ink); outline-offset: 1px; }
+.tl .gap { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line) 5px 7px); }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+.legend i { display: inline-block; width: 14px; height: 10px; border-radius: 3px; background: var(--accent); margin-right: 6px; vertical-align: -1px; }
+.legend i.past { opacity: .55; }
+.legend i.gp { background: repeating-linear-gradient(45deg, transparent 0 3px, var(--muted) 3px 4px); border-radius: 0; }
+.hbar { display: grid; grid-template-columns: minmax(90px, 32%) 1fr auto; gap: 10px; align-items: center; min-height: 26px; font-size: 13.5px; }
+.hbar .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbar .rail { height: 12px; }
+.hbar .fill { height: 12px; min-width: 4px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.hbar .v { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 22px; text-align: right; }
+.meters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 28px; }
+.meter .top { display: flex; justify-content: space-between; font-size: 13.5px; }
+.meter .top b { font-variant-numeric: tabular-nums; }
+.meter .rail { position: relative; height: 8px; border-radius: 4px; background: var(--chip); margin-top: 6px; }
+.meter .fill { height: 8px; border-radius: 4px; background: var(--accent); }
+.meter .target { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--ink); }
+.meter .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 28px; }
+.check { display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 14px; padding: 3px 0; }
+.check .ic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-top: 1px; }
+.check.ok .ic { background: var(--ok-soft); color: var(--ok); }
+.check.no .ic { background: var(--bad-soft); color: var(--bad); }
+.check .adv { display: block; font-size: 12.5px; color: var(--muted); }
+.todo { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+.subtle { color: var(--muted); font-size: 13px; }
+#tip { position: fixed; z-index: 10; pointer-events: none; background: var(--ink); color: var(--panel); font-size: 12.5px;
+  padding: 6px 9px; border-radius: 7px; max-width: 280px; box-shadow: var(--shadow); white-space: pre-line; }
+@media print {
+  body { background: #fff; } .side, header.top .status, .tabs, footer { display: none !important; }
+  .layout { display: block; } .card { border: 0; box-shadow: none; } pre.json { max-height: none; }
+}
+footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; text-align: center; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="logo" aria-hidden="true">CV</div>
+    <div>
+      <h1>Resume Parser</h1>
+      <div class="sub">Upload a resume and get its content as structured data.</div>
+    </div>
+    <div class="status" id="status"></div>
+  </header>
+
+  <div class="layout">
+    <aside class="card side">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose a resume file">
+        <svg viewBox="0 0 24 24" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 16V4m0 0 4 4m-4-4L8 8"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <div class="big">Drop a resume here</div>
+        <div class="small">or click to choose a file<br>PDF, DOCX, TXT, PNG, JPG</div>
+      </div>
+      <input type="file" id="file" hidden multiple
+             accept=".pdf,.docx,.doc,.txt,.md,.rtf,.odt,.html,.htm,.png,.jpg,.jpeg,.tif,.tiff">
+      <label class="opt" id="llmOpt">
+        <input type="checkbox" id="llm">
+        <span>Refine with the language model
+          <span class="hint" id="llmHint">Improves school, degree and field of study. Slower.</span></span>
+      </label>
+      <div class="history" id="history" hidden>
+        <h3>This session</h3>
+        <ul id="historyList"></ul>
+      </div>
+    </aside>
+
+    <main class="card main" id="main">
+      <div class="empty" id="empty">
+        <h2>No resume parsed yet</h2>
+        <p>Drop a file on the left to see the extracted profile, plus statistics, a completeness score and suggestions.</p>
+      </div>
+    </main>
+  </div>
+  <footer id="foot"></footer>
+</div>
+
+<script>
+// Static preview: no server behind this page. Answers the two API calls the interface makes.
+(function () {
+  const params = new URLSearchParams(location.search);
+  const shot = params.get("shot");
+  const realFetch = window.fetch;
+  window.fetch = async (url, opts) => {
+    const u = String(url);
+    const reply = (status, body) => new Response(JSON.stringify(body), {status, headers: {"Content-Type": "application/json"}});
+    if (u.startsWith("/health")) return reply(200, {status: "ok", parser_version: "2.0",
+      llm: "Qwen/Qwen2.5-1.5B-Instruct", llm_error: null});
+    if (u.startsWith("/parse")) return reply(503, {error: "This online preview has no server, so it cannot parse new " +
+      "files. Run the project on your computer to parse your own resume (see the README)."});
+    return realFetch(url, opts);
+  };
+  window.addEventListener("load", () => setTimeout(() => {
+    const data = [{"name": "data-scientist-resume-example.pdf", "state": "done", "data": {"basic_info": {"name": "Kandace Loudor", "job_title": "Data Scientist", "job_title_source": "header", "contacts": {"email": ["kloudor@email.com"], "phone": ["(123) 456-7890"], "linkedin": null, "github": null, "websites": [], "other_profiles": []}, "location": {"raw": "Mount Laurel, NJ", "city": "Mount Laurel", "region": "NJ", "country": null, "postal_code": null, "is_remote": false}}, "summary": null, "skills": {"flat": ["Python", "SQL", "Git", "Time Series Forecasting", "Productionizing Models", "Recommendation Engines", "Customer Segmentation", "AWS", "NumPy", "Pandas", "Scikit-learn", "Keras", "Flask", "MySQL", "Postgres"], "structured": {"General": ["Python", "SQL", "Git", "Time Series Forecasting", "Productionizing Models", "Recommendation Engines", "Customer Segmentation", "AWS"], "Python": ["NumPy", "Pandas", "Scikit-learn", "Keras", "Flask"], "SQL": ["MySQL", "Postgres"]}, "categorized": {"programming_languages": ["Python"], "databases": ["SQL", "MySQL", "Postgres"], "version_control": ["Git"], "data_science_ml": ["Time Series Forecasting", "NumPy", "Pandas", "Scikit-learn", "Keras"], "cloud_platforms": ["AWS"], "web_frameworks": ["Flask"]}, "mentioned_in_text": ["Tableau"]}, "experience": [{"title": "Data Scientist", "company": "Grubhub", "location": "Princeton, NJ", "date_range": "June 2018 - current", "start_date": "2018-06", "end_date": null, "is_current": true, "duration_months": 101, "employment_type": null, "technologies": [], "description": null, "bullets": ["Deployed a recommendation engine to production to conditionally recommend other menu items based on past order history, increasing average order size by 7%", "Implemented various time series forecasting techniques to predict surge in orders, lowering customer wait by 10 minutes", "Designed a model in a pilot to increase incentives for drivers during peak hours, increasing driver availability by 22%", "Led a team of 3 data scientist to model the ordering process 5 unique ways, reported results, and made recommendations to increase order output by 9%"]}, {"title": "Data Scientist", "company": "Spectrix Analytical Services", "location": "Princeton, NJ", "date_range": "March 2016 - June 2018", "start_date": "2016-03", "end_date": "2018-06", "is_current": false, "duration_months": 28, "employment_type": null, "technologies": [], "description": null, "bullets": ["Built a customer attrition random forest model that improved monthly retention by 12 basis points for clients likely to opt-out by providing relevant product features for them", "Coordinated with the product and marketing teams to determine what kind of client interactions resulted in maximized service opt-ins, increasing conversions by 18%", "Partnered with product team to create a production recommendation engine in Python that improved the length on-page for users with $225K in incremental annual revenue", "Compiled and analyzed data surrounding the prototypes for a prosthesis, which saved over $1M in its creation"]}, {"title": "Entry-Level Data Analyst", "company": "Avenica", "location": "Mount Laurel, NJ", "date_range": "April 2015 - March 2016", "start_date": "2015-04", "end_date": "2016-03", "is_current": false, "duration_months": 12, "employment_type": null, "technologies": [], "description": null, "bullets": ["Collaborated with product managers to perform cohort analysis that identified an opportunity to reduce pricing by 21% for a segment of users to boost yearly revenue by $560,000", "Constructed operational reporting in Tableau to improve scheduling contractors, saving $90,000 in the annual budget", "Implemented a long-term pricing experiment that improved customer lifetime value by 23%", "Ran, submitted, and reported on monthly client enrollments, services opted in for, and the employees assigned to clients"]}], "education": [{"institution": "Rutgers University", "degree": "B.S.", "degree_level": "bachelor", "field_of_study": "Statistics", "location": "New Brunswick, NJ", "date_range": "September 2011 - April 2015", "start_date": "2011-09", "end_date": "2015-04", "is_current": false, "gpa": null, "details": []}], "projects": [], "certifications": [], "languages": [], "awards": [], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 11.6, "metadata": {"parser_version": "2.0", "source": "data-scientist-resume-example.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [2], "sections_detected": [{"title": "WORK EXPERIENCE", "type": "experience"}, {"title": "CONTACT", "type": "contact"}, {"title": "EDUCATION", "type": "education"}, {"title": "SKILLS", "type": "skills"}], "total_lines": 64, "total_words": 336, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 1, "fields_changed": 0, "seconds": 1.48}, "seconds": 2.3}, "insights": {"score": {"value": 88, "label": "Strong", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": true, "weight": 6, "advice": null}, {"id": "location", "label": "Location", "passed": true, "weight": 4, "advice": null}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": false, "weight": 4, "advice": "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'."}, {"id": "summary", "label": "Summary of at least 25 words", "passed": false, "weight": 8, "advice": "Add a 2-4 line summary under your name saying what you do and what you are looking for."}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": true, "weight": 6, "advice": null}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": true, "weight": 6, "advice": null}]}, "career": {"total_years": 11.6, "positions": 3, "dated_positions": 3, "companies": 3, "average_tenure_months": 47, "longest_tenure": {"title": "Data Scientist", "company": "Grubhub", "months": 101}, "current_role": {"title": "Data Scientist", "company": "Grubhub", "months": 101}, "first_year": 2015, "gaps": [], "overlapping_positions": 0, "timeline": [{"title": "Data Scientist", "company": "Grubhub", "start": "2018-06", "end": "2026-10", "is_current": true, "months": 101}, {"title": "Data Scientist", "company": "Spectrix Analytical Services", "start": "2016-03", "end": "2018-06", "is_current": false, "months": 28}, {"title": "Entry-Level Data Analyst", "company": "Avenica", "start": "2015-04", "end": "2016-03", "is_current": false, "months": 12}]}, "skills": {"total": 15, "category_source": "taxonomy", "by_category": [{"category": "Data science & ML", "count": 5, "skills": ["Time Series Forecasting", "NumPy", "Pandas", "Scikit-learn", "Keras"]}, {"category": "Databases", "count": 3, "skills": ["SQL", "MySQL", "Postgres"]}, {"category": "Other", "count": 3, "skills": ["Productionizing Models", "Recommendation Engines", "Customer Segmentation"]}, {"category": "Programming languages", "count": 1, "skills": ["Python"]}, {"category": "Version control", "count": 1, "skills": ["Git"]}, {"category": "Cloud", "count": 1, "skills": ["AWS"]}, {"category": "Web frameworks", "count": 1, "skills": ["Flask"]}], "used_in_experience": [{"skill": "Python", "mentions": 1}, {"skill": "Time Series Forecasting", "mentions": 1}], "used_count": 2, "not_evidenced": ["SQL", "Git", "Productionizing Models", "Recommendation Engines", "Customer Segmentation", "AWS", "NumPy", "Pandas", "Scikit-learn", "Keras", "Flask", "MySQL", "Postgres"], "mentioned_not_listed": ["Tableau"]}, "bullets": {"total": 12, "per_position": 4.0, "positions_without_bullets": 0, "average_words": 21, "quantified": 11, "quantified_pct": 92, "action_start": 12, "action_start_pct": 100, "long": 0, "short": 0, "examples_without_numbers": ["Ran, submitted, and reported on monthly client enrollments, services opted in for, and the employees assigned to clients"]}, "education": {"entries": 1, "highest_level": "bachelor", "highest_label": "Bachelor's level", "highest_degree": "B.S. Statistics", "institution": "Rutgers University"}, "document": {"pages": 1, "words": 336, "sections": 4, "languages": 0, "certifications": 0, "projects": 0}, "suggestions": ["Add a 2-4 line summary under your name saying what you do and what you are looking for.", "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'.", "Most listed skills never appear in your experience bullets. Mention the key ones where you used them.", "Skills used in your experience but missing from the skills section: Tableau."]}}, "seconds": 2.3}, {"name": "machine-learning-resume-example.pdf", "state": "done", "data": {"basic_info": {"name": "Atticus Hawthorn", "job_title": "Machine Learning Architect", "job_title_source": "header", "contacts": {"email": ["a.hawthorn@email.com"], "phone": ["(123) 456-7890"], "linkedin": null, "github": null, "websites": [], "other_profiles": []}, "location": {"raw": "Santa Monica, CA", "city": "Santa Monica", "region": "CA", "country": null, "postal_code": null, "is_remote": false}}, "summary": null, "skills": {"flat": ["Pandas", "Featuretools", "TensorFlow", "K-Means", "NLTK", "OpenCV", "Keras", "GridSearchCV", "Flask", "FairML"], "structured": {"General": ["Pandas", "Featuretools", "TensorFlow", "K-Means", "NLTK", "OpenCV", "Keras", "GridSearchCV", "Flask", "FairML"]}, "categorized": {"data_science_ml": ["Pandas", "TensorFlow", "NLTK", "OpenCV", "Keras"], "web_frameworks": ["Flask"]}, "mentioned_in_text": ["Machine Learning", "REST API", "data analysis"]}, "experience": [{"title": "Machine Learning Architect", "company": "Hulu", "location": "Santa Monica, CA", "date_range": "2019 - current", "start_date": "2019", "end_date": null, "is_current": true, "duration_months": 94, "employment_type": null, "technologies": [], "description": null, "bullets": ["Implemented an OpenCV-powered video analysis tool that reduced content classification time by 2.6 hours, enhancing content discovery features.", "Devised a GridSearchCV framework to optimize hyperparameters, boosting model performance benchmarks by 12% for targeted advertising algorithms.", "Engineered a Flask-based REST API for an analytics dashboard, leading to a 27% increase in back-end efficiency and a 19% reduction in load times.", "Integration FairML principles into all machine learning projects, shrinking bias in viewer prediction models by 43.8%."]}, {"title": "Junior Machine Learning Engineer", "company": "ServiceNow", "location": "San Diego, CA", "date_range": "2017 - 2019", "start_date": "2017", "end_date": "2019", "is_current": false, "duration_months": 36, "employment_type": null, "technologies": [], "description": null, "bullets": ["Co-developed a chatbot using natural language processing that lowered customer service response time by 1.7 hours.", "Trained a generative adversarial network (GAN) through TensorFlow to generate synthetic data for testing ServiceNow applications, cutting testing costs by $7,284.", "Developed a predictive maintenance model using Featuretools, resulting in a 23% decrease in unplanned downtime for the company's cloud infrastructure.", "Implemented a Keras-based anomaly detection system to monitor cloud services, slashing false positive alerts by 36% and improving response time to true incidents."]}, {"title": "Machine Learning Intern", "company": "Illumina", "location": "San Diego, CA", "date_range": "2016 - 2017", "start_date": "2016", "end_date": "2017", "is_current": false, "duration_months": 24, "employment_type": null, "technologies": [], "description": null, "bullets": ["Automated the data cleaning process for next-generation sequencing (NGS) data sets, saving approximately 21 hours of manual work every month.", "Used K-Means clustering to process and categorize genomic sequences, resulting in a 32% faster identification of key genetic markers associated with rare diseases.", "Leveraged NLTK's sentiment analysis to analyze samples of patient feedback on testing kits, achieving a 34% improvement in recognizing customer satisfaction trends.", "Perform exploratory data analysis using Pandas on 6.9 million genetic markers to find patterns that led to an 18% increase in detecting high-risk genetic profiles."]}], "education": [{"institution": "University of California", "degree": "Bachelor of Science", "degree_level": "bachelor", "field_of_study": "Computer Science", "location": "San Diego, CA", "date_range": "2013 - 2017", "start_date": "2013", "end_date": "2017", "is_current": false, "gpa": null, "details": []}], "projects": [], "certifications": [], "languages": [], "awards": [], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 10.8, "metadata": {"parser_version": "2.0", "source": "machine-learning-resume-example.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [2], "sections_detected": [{"title": "WORK EXPERIENCE", "type": "experience"}, {"title": "EDUCATION", "type": "education"}, {"title": "SKILLS", "type": "skills"}], "total_lines": 69, "total_words": 316, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 1, "fields_changed": 0, "seconds": 1.1}, "seconds": 1.58}, "insights": {"score": {"value": 88, "label": "Strong", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": true, "weight": 6, "advice": null}, {"id": "location", "label": "Location", "passed": true, "weight": 4, "advice": null}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": false, "weight": 4, "advice": "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'."}, {"id": "summary", "label": "Summary of at least 25 words", "passed": false, "weight": 8, "advice": "Add a 2-4 line summary under your name saying what you do and what you are looking for."}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": true, "weight": 6, "advice": null}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": true, "weight": 6, "advice": null}]}, "career": {"total_years": 10.8, "positions": 3, "dated_positions": 3, "companies": 3, "average_tenure_months": 51, "longest_tenure": {"title": "Machine Learning Architect", "company": "Hulu", "months": 94}, "current_role": {"title": "Machine Learning Architect", "company": "Hulu", "months": 94}, "first_year": 2016, "gaps": [], "overlapping_positions": 2, "timeline": [{"title": "Machine Learning Architect", "company": "Hulu", "start": "2019-01", "end": "2026-10", "is_current": true, "months": 94}, {"title": "Junior Machine Learning Engineer", "company": "ServiceNow", "start": "2017-01", "end": "2019-12", "is_current": false, "months": 36}, {"title": "Machine Learning Intern", "company": "Illumina", "start": "2016-01", "end": "2017-12", "is_current": false, "months": 24}]}, "skills": {"total": 10, "category_source": "taxonomy", "by_category": [{"category": "Data science & ML", "count": 5, "skills": ["Pandas", "TensorFlow", "NLTK", "OpenCV", "Keras"]}, {"category": "Other", "count": 4, "skills": ["Featuretools", "K-Means", "GridSearchCV", "FairML"]}, {"category": "Web frameworks", "count": 1, "skills": ["Flask"]}], "used_in_experience": [{"skill": "Pandas", "mentions": 1}, {"skill": "Featuretools", "mentions": 1}, {"skill": "TensorFlow", "mentions": 1}, {"skill": "K-Means", "mentions": 1}, {"skill": "NLTK", "mentions": 1}, {"skill": "OpenCV", "mentions": 1}, {"skill": "Keras", "mentions": 1}, {"skill": "GridSearchCV", "mentions": 1}, {"skill": "Flask", "mentions": 1}, {"skill": "FairML", "mentions": 1}], "used_count": 10, "not_evidenced": [], "mentioned_not_listed": ["Machine Learning", "REST API", "data analysis"]}, "bullets": {"total": 12, "per_position": 4.0, "positions_without_bullets": 0, "average_words": 20, "quantified": 12, "quantified_pct": 100, "action_start": 11, "action_start_pct": 92, "long": 0, "short": 0, "examples_without_numbers": []}, "education": {"entries": 1, "highest_level": "bachelor", "highest_label": "Bachelor's level", "highest_degree": "Bachelor of Science Computer Science", "institution": "University of California"}, "document": {"pages": 1, "words": 316, "sections": 3, "languages": 0, "certifications": 0, "projects": 0}, "suggestions": ["Add a 2-4 line summary under your name saying what you do and what you are looking for.", "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'.", "Skills used in your experience but missing from the skills section: Machine Learning, REST API, data analysis."]}}, "seconds": 1.58}, {"name": "data-engineer-resume-example.pdf", "state": "done", "data": {"basic_info": {"name": "Alan Susa", "job_title": "Data Engineer", "job_title_source": "header", "contacts": {"email": ["alansusa@email.com"], "phone": ["(123) 456-7890"], "linkedin": "http://linkedin.com/in/alan-susa", "github": null, "websites": [], "other_profiles": []}, "location": {"raw": "New York, NY", "city": "New York", "region": "NY", "country": null, "postal_code": null, "is_remote": false}}, "summary": null, "skills": {"flat": ["Python", "ETLs", "SQL", "NoSQL", "Spark", "Kafka", "Airflow", "AWS", "Postgres", "Redshift", "MySQL", "MongoDB", "Athena", "Lambda", "S3"], "structured": {"General": ["Python", "ETLs", "SQL", "NoSQL", "Spark", "Kafka", "Airflow", "AWS"], "SQL": ["Postgres", "Redshift", "MySQL"], "NoSQL": ["MongoDB"], "AWS": ["Athena", "Lambda", "S3"]}, "categorized": {"programming_languages": ["Python"], "databases": ["SQL", "NoSQL", "Postgres", "Redshift", "MySQL", "MongoDB"], "data_science_ml": ["Spark", "Kafka", "Airflow"], "cloud_platforms": ["AWS", "Athena", "Lambda", "S3"]}, "mentioned_in_text": ["PySpark", "ETL", "Google Analytics", "Salesforce", "Tableau"]}, "experience": [{"title": "Data Engineer", "company": "Consumer Reports", "location": "New York, NY", "date_range": "May 2018 - current", "start_date": "2018-05", "end_date": null, "is_current": true, "duration_months": 102, "employment_type": null, "technologies": [], "description": null, "bullets": ["Led the migration from Oracle to Redshift using Amazon Athena and S3, resulting in an annual cost savings of $678,000 and an increase in performance of 14%", "Designed and implemented a real-time data pipeline to process semi-structured data by integrating 150 million raw records from 30+ data sources using Kafka and PySpark", "Designed the data pipeline architecture for a new product that quickly scaled from 0 to 125,000 daily active users", "Studied and revamped data dictionaries to include a more robust history for developing consistency across domain"]}, {"title": "Data Engineer", "company": "Guardian Life Insurance Company", "location": "New York, NY", "date_range": "August 2016 - May 2018", "start_date": "2016-08", "end_date": "2018-05", "is_current": false, "duration_months": 22, "employment_type": null, "technologies": [], "description": null, "bullets": ["Maintained data pipeline up-time of 99.8% while ingesting streaming and transactional data across 8 different primary data sources using Spark, Redshift, S3, and Python", "Automated ETL processes across billions of rows of data, which reduced manual workload by 29% monthly", "Ingested data from disparate data sources using a combination of SQL, Google Analytics API, and Salesforce API using Python to create data views to be used in BI tools like Tableau", "Communicated with project managers and analysts about data pipelines that drove efficiency KPIs up by 26%"]}, {"title": "Data Engineer Intern", "company": "Federal Reserve Board of Governors", "location": "Washington, DC", "date_range": "August 2014 - August 2016", "start_date": "2014-08", "end_date": "2016-08", "is_current": false, "duration_months": 25, "employment_type": null, "technologies": [], "description": null, "bullets": ["Built basic ETL that ingested transactional and event data from a web app with 12,000 daily active users that saved over $85,000 annually in external vendor costs", "Worked with client to understand business needs and translate those business needs into actionable reports in Tableau, saving 17 hours of manual work each week", "Used Spark in Python to distribute data processing on large streaming datasets, improving ingestion and speed by 67%", "Supported implementation and active monitoring of controls and programs for precision and efficacy"]}], "education": [{"institution": "University of Pittsburgh", "degree": "B.A.", "degree_level": "bachelor", "field_of_study": "Computer Science", "location": "Pittsburgh, PA", "date_range": "September 2010 - April 2014", "start_date": "2010-09", "end_date": "2014-04", "is_current": false, "gpa": null, "details": []}], "projects": [], "certifications": [], "languages": [], "awards": [], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 12.2, "metadata": {"parser_version": "2.0", "source": "data-engineer-resume-example.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [2], "sections_detected": [{"title": "WORK EXPERIENCE", "type": "experience"}, {"title": "EDUCATION", "type": "education"}, {"title": "SKILLS", "type": "skills"}], "total_lines": 59, "total_words": 340, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 1, "fields_changed": 0, "seconds": 1.02}, "seconds": 1.36}, "insights": {"score": {"value": 92, "label": "Strong", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": true, "weight": 6, "advice": null}, {"id": "location", "label": "Location", "passed": true, "weight": 4, "advice": null}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": true, "weight": 4, "advice": null}, {"id": "summary", "label": "Summary of at least 25 words", "passed": false, "weight": 8, "advice": "Add a 2-4 line summary under your name saying what you do and what you are looking for."}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": true, "weight": 6, "advice": null}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": true, "weight": 6, "advice": null}]}, "career": {"total_years": 12.2, "positions": 3, "dated_positions": 3, "companies": 3, "average_tenure_months": 50, "longest_tenure": {"title": "Data Engineer", "company": "Consumer Reports", "months": 102}, "current_role": {"title": "Data Engineer", "company": "Consumer Reports", "months": 102}, "first_year": 2014, "gaps": [], "overlapping_positions": 0, "timeline": [{"title": "Data Engineer", "company": "Consumer Reports", "start": "2018-05", "end": "2026-10", "is_current": true, "months": 102}, {"title": "Data Engineer", "company": "Guardian Life Insurance Company", "start": "2016-08", "end": "2018-05", "is_current": false, "months": 22}, {"title": "Data Engineer Intern", "company": "Federal Reserve Board of Governors", "start": "2014-08", "end": "2016-08", "is_current": false, "months": 25}]}, "skills": {"total": 15, "category_source": "taxonomy", "by_category": [{"category": "Databases", "count": 6, "skills": ["SQL", "NoSQL", "Postgres", "Redshift", "MySQL", "MongoDB"]}, {"category": "Cloud", "count": 4, "skills": ["AWS", "Athena", "Lambda", "S3"]}, {"category": "Data science & ML", "count": 3, "skills": ["Spark", "Kafka", "Airflow"]}, {"category": "Programming languages", "count": 1, "skills": ["Python"]}, {"category": "Other", "count": 1, "skills": ["ETLs"]}], "used_in_experience": [{"skill": "Python", "mentions": 3}, {"skill": "Spark", "mentions": 2}, {"skill": "Redshift", "mentions": 2}, {"skill": "S3", "mentions": 2}, {"skill": "SQL", "mentions": 1}, {"skill": "Kafka", "mentions": 1}, {"skill": "Athena", "mentions": 1}], "used_count": 7, "not_evidenced": ["ETLs", "NoSQL", "Airflow", "AWS", "Postgres", "MySQL", "MongoDB", "Lambda"], "mentioned_not_listed": ["PySpark", "ETL", "Google Analytics", "Salesforce", "Tableau"]}, "bullets": {"total": 12, "per_position": 4.0, "positions_without_bullets": 0, "average_words": 21, "quantified": 9, "quantified_pct": 75, "action_start": 12, "action_start_pct": 100, "long": 0, "short": 0, "examples_without_numbers": ["Studied and revamped data dictionaries to include a more robust history for developing consistency across domain", "Ingested data from disparate data sources using a combination of SQL, Google Analytics API, and Salesforce API using Python to create data views to be used in BI tools like Tableau", "Supported implementation and active monitoring of controls and programs for precision and efficacy"]}, "education": {"entries": 1, "highest_level": "bachelor", "highest_label": "Bachelor's level", "highest_degree": "B.A. Computer Science", "institution": "University of Pittsburgh"}, "document": {"pages": 1, "words": 340, "sections": 3, "languages": 0, "certifications": 0, "projects": 0}, "suggestions": ["Add a 2-4 line summary under your name saying what you do and what you are looking for.", "Skills used in your experience but missing from the skills section: PySpark, ETL, Google Analytics, Salesforce, Tableau."]}}, "seconds": 1.36}, {"name": "Revised-Technical-Resume-Template-Spring-2025-2.pdf", "state": "done", "data": {"basic_info": {"name": "Ada Lovelace", "job_title": "Undergraduate Teaching Assistant - Grading Lead", "job_title_source": "latest_experience", "contacts": {"email": ["adalove@gmail.com"], "phone": ["(919) 110-0110"], "linkedin": null, "github": null, "websites": [], "other_profiles": []}, "location": {"raw": null, "city": null, "region": null, "country": null, "postal_code": null, "is_remote": false}}, "summary": null, "skills": {"flat": ["Java", "Python", "JavaScript", "C", "Swift", "TypeScript", "Pandas", "Matplotlib", "Plotly", "pytest", "Node.js", "React.js", "AngularJS", "Docker", "PyTorch", "Git"], "structured": {"Languages": ["Java", "Python", "JavaScript", "C", "Swift", "TypeScript"], "Python": ["Pandas", "Matplotlib", "Plotly", "pytest"], "Tools and Frameworks": ["Node.js", "React.js", "AngularJS", "Docker", "PyTorch", "Git"]}, "categorized": {"programming_languages": ["Java", "Python", "JavaScript", "C", "Swift", "TypeScript"], "data_science_ml": ["Pandas", "Matplotlib", "Plotly", "PyTorch"], "testing": ["pytest"], "web_frameworks": ["Node.js", "React.js", "AngularJS"], "devops_tools": ["Docker"], "version_control": ["Git"]}, "mentioned_in_text": ["Agile", "SQL", "iOS", "Firebase", "C#", "Figma"]}, "experience": [{"title": "Undergraduate Teaching Assistant - Grading Lead", "company": "UNC-Chapel Hill Department of Computer Science", "location": "Chapel Hill, NC", "date_range": "Aug. 2024 - Present", "start_date": "2024-08", "end_date": null, "is_current": true, "duration_months": 27, "employment_type": null, "technologies": [], "description": null, "bullets": ["Mentored over 600 students enrolled in Introduction to Programming, explaining challenging concepts and fundamental programming knowledge to both Computer Science and non-technical majors", "Graded up to 6 exams a semester and developed Python scripts to organize large-scale grading efforts, while simultaneously hosting 10+ hours of office hours a week for students"], "section": "Relevant Experience"}, {"title": "Software Engineering Intern", "company": "Fidelity", "location": "Durham, NC", "date_range": "May 2024 - Aug. 2024", "start_date": "2024-05", "end_date": "2024-08", "is_current": false, "duration_months": 4, "employment_type": null, "technologies": [], "description": null, "bullets": ["Developed web application using Node.js and Python frameworks for improving customer transaction efficiency by up to 10 seconds through optimized backend processes", "Collaborated with one other intern in an Agile environment to develop scalable backend features and improved API and SQL response time"], "section": "Relevant Experience"}, {"title": "CATCH Project Manager", "company": "UNC CS for Social Good", "location": "Chapel Hill, NC", "date_range": "Jan 2024 - Present", "start_date": "2024-01", "end_date": null, "is_current": true, "duration_months": 34, "employment_type": null, "technologies": [], "description": null, "bullets": ["Lead weekly meetings for CATCH, maintain project goals, and develop timelines for stages and deployment", "Contribute to backend development on a web-based application for a local non-profit, emphasizing database efficiency and optimized API calls to improve user experience and reduce wait time"], "section": "Leadership Experience"}], "education": [{"institution": "University of North Carolina at Chapel Hill", "degree": "B.S.", "degree_level": "bachelor", "field_of_study": "Computer Science", "location": "Chapel Hill, NC", "date_range": "May 2026", "start_date": null, "end_date": "2026-05", "is_current": false, "gpa": "3.6/4.0", "details": ["Courses: Files and Databases, Modern Web Development, Mobile Operating Systems, Computer Organization, Data Structures, Algorithms & Analysis, Foundations of Programming", "Honors: Dean's List, Honors Carolina"]}], "projects": [{"name": "MusicBoxd", "subtitle": "HackNC", "date_range": "Oct. 2024", "start_date": null, "end_date": "2024-10", "is_current": false, "technologies": [], "url": null, "bullets": ["Partnered with a team of 3 and developed a fully functional iOS App with a dynamic Swift interface, real-time database retrieval using Firebase , and Genius' API for song and artist retrieval", "Awarded the Hack for Connectivity by Pendo and third place overall for the whole hackathon"]}, {"name": "Discover the New World", "subtitle": "Personal Project", "date_range": "May 2023", "start_date": null, "end_date": "2023-05", "is_current": false, "technologies": [], "url": null, "bullets": ["Created a mini-game in C# for Xbox with immersive music and sound effects, and designed the user interface using Figma", "Generated a random map based on a 2D array with multiple pages for the user to traverse on their west"]}], "certifications": [], "languages": [], "awards": [], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 2.8, "metadata": {"parser_version": "2.0", "source": "Revised-Technical-Resume-Template-Spring-2025-2.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [1], "sections_detected": [{"title": "EDUCATION", "type": "education"}, {"title": "TECHNICAL SKILLS", "type": "skills"}, {"title": "RELEVANT EXPERIENCE", "type": "experience"}, {"title": "PROJECTS", "type": "projects"}, {"title": "LEADERSHIP EXPERIENCE", "type": "experience"}], "total_lines": 39, "total_words": 373, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 1, "fields_changed": 0, "seconds": 1.18}, "seconds": 1.57}, "insights": {"score": {"value": 84, "label": "Good", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": true, "weight": 6, "advice": null}, {"id": "location", "label": "Location", "passed": false, "weight": 4, "advice": "Add your city and country so recruiters can place you."}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": false, "weight": 4, "advice": "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'."}, {"id": "summary", "label": "Summary of at least 25 words", "passed": false, "weight": 8, "advice": "Add a 2-4 line summary under your name saying what you do and what you are looking for."}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": true, "weight": 6, "advice": null}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": true, "weight": 6, "advice": null}]}, "career": {"total_years": 2.8, "positions": 3, "dated_positions": 3, "companies": 3, "average_tenure_months": 22, "longest_tenure": {"title": "CATCH Project Manager", "company": "UNC CS for Social Good", "months": 34}, "current_role": {"title": "Undergraduate Teaching Assistant - Grading Lead", "company": "UNC-Chapel Hill Department of Computer Science", "months": 27}, "first_year": 2024, "gaps": [], "overlapping_positions": 2, "timeline": [{"title": "Undergraduate Teaching Assistant - Grading Lead", "company": "UNC-Chapel Hill Department of Computer Science", "start": "2024-08", "end": "2026-10", "is_current": true, "months": 27}, {"title": "Software Engineering Intern", "company": "Fidelity", "start": "2024-05", "end": "2024-08", "is_current": false, "months": 4}, {"title": "CATCH Project Manager", "company": "UNC CS for Social Good", "start": "2024-01", "end": "2026-10", "is_current": true, "months": 34}]}, "skills": {"total": 16, "category_source": "resume", "by_category": [{"category": "Languages", "count": 6, "skills": ["Java", "Python", "JavaScript", "C", "Swift", "TypeScript"]}, {"category": "Tools and Frameworks", "count": 6, "skills": ["Node.js", "React.js", "AngularJS", "Docker", "PyTorch", "Git"]}, {"category": "Python", "count": 4, "skills": ["Pandas", "Matplotlib", "Plotly", "pytest"]}], "used_in_experience": [{"skill": "Python", "mentions": 2}, {"skill": "Swift", "mentions": 1}, {"skill": "Node.js", "mentions": 1}], "used_count": 3, "not_evidenced": ["Java", "JavaScript", "C", "TypeScript", "Pandas", "Matplotlib", "Plotly", "pytest", "React.js", "AngularJS", "Docker", "PyTorch", "Git"], "mentioned_not_listed": ["Agile", "SQL", "iOS", "Firebase", "C#", "Figma"]}, "bullets": {"total": 6, "per_position": 2.0, "positions_without_bullets": 0, "average_words": 23, "quantified": 3, "quantified_pct": 50, "action_start": 6, "action_start_pct": 100, "long": 0, "short": 0, "examples_without_numbers": ["Collaborated with one other intern in an Agile environment to develop scalable backend features and improved API and SQL response time", "Lead weekly meetings for CATCH, maintain project goals, and develop timelines for stages and deployment", "Contribute to backend development on a web-based application for a local non-profit, emphasizing database efficiency and optimized API calls to improve user experience and reduce wait time"]}, "education": {"entries": 1, "highest_level": "bachelor", "highest_label": "Bachelor's level", "highest_degree": "B.S. Computer Science", "institution": "University of North Carolina at Chapel Hill"}, "document": {"pages": 1, "words": 373, "sections": 5, "languages": 0, "certifications": 0, "projects": 2}, "suggestions": ["Add a 2-4 line summary under your name saying what you do and what you are looking for.", "Add your city and country so recruiters can place you.", "Add a LinkedIn or portfolio URL written out in full, not just the word 'LinkedIn'.", "Most listed skills never appear in your experience bullets. Mention the key ones where you used them.", "Skills used in your experience but missing from the skills section: Agile, SQL, iOS, Firebase, C#, Figma."]}}, "seconds": 1.57}, {"name": "Science and Engineering Resume in White Black Simple Style.pdf", "state": "done", "data": {"basic_info": {"name": "Samira Alcaraz", "job_title": "Mechanical Engineer", "job_title_source": "header", "contacts": {"email": ["hello@reallygreatsite.com"], "phone": ["+123-456-7890"], "linkedin": null, "github": null, "websites": ["https://www.reallygreatsite.com"], "other_profiles": []}, "location": {"raw": "123 Anywhere St., Any City, ST 12345", "city": "Any City", "region": "ST", "country": null, "postal_code": "12345", "is_remote": false}}, "summary": null, "skills": {"flat": ["data analysis"], "structured": {}, "categorized": {"data_science_ml": ["data analysis"]}, "mentioned_in_text": ["data analysis"]}, "experience": [{"title": "Research and Development Engineer", "company": "The Innovation Lab", "location": null, "date_range": "2030-2035", "start_date": "2030", "end_date": "2035", "is_current": false, "duration_months": 72, "employment_type": null, "technologies": [], "description": null, "bullets": ["Spearheaded the development of advanced materials, resulting in a 15% increase in product efficiency", "Conducted comprehensive experiments and data analysis, leading to three published journal papers", "Collaborated with cross-functional teams to ideate and prototype innovative solutions for industry-specific challenges"]}, {"title": "Mechanical Engineer", "company": "Science and Tech Co.", "location": null, "date_range": "2027-2030", "start_date": "2027", "end_date": "2030", "is_current": false, "duration_months": 48, "employment_type": null, "technologies": [], "description": null, "bullets": ["Assisted in optimizing mechanical systems for manufacturing processes, improving production speed by 20%", "Drafted and implemented quality control procedures, reducing defects and inconsistencies by 30%", "Supported the creation of detailed project reports and documentation for senior stakeholders"]}], "education": [{"institution": "North State University", "degree": "Master of Science", "degree_level": "master", "field_of_study": "Mechanical Engineering", "location": null, "date_range": "2025-2027", "start_date": "2025", "end_date": "2027", "is_current": false, "gpa": "3.8", "details": ["Best Thesis Awardee", "Recognition for Extended Research Paper"]}, {"institution": "South City College", "degree": "Bachelor of Science", "degree_level": "bachelor", "field_of_study": "Mechanical Engineering", "location": null, "date_range": "2021-2025", "start_date": "2021", "end_date": "2025", "is_current": false, "gpa": "3.8", "details": ["Editor-in-Chief, SCC Newsletter", "President, The Innovation Society"]}], "projects": [], "certifications": [{"name": "Project Management", "issuer": "The Project Management Institute", "date": "2027"}, {"name": "Risk Management and Mitigation", "issuer": "Internal Auditors Team", "date": "2028"}, {"name": "System Optimization", "issuer": "Scrum Learning Society", "date": "2028"}, {"name": "Vendor Relations", "issuer": "South City College", "date": "2030"}], "languages": [], "awards": [], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 9.0, "metadata": {"parser_version": "2.0", "source": "Science and Engineering Resume in White Black Simple Style.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [1], "sections_detected": [{"title": "CONTACT", "type": "contact"}, {"title": "PROFESSIONAL EXPERIENCE", "type": "experience"}, {"title": "EDUCATION", "type": "education"}, {"title": "CERTIFICATES", "type": "certifications"}], "total_lines": 43, "total_words": 192, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 2, "fields_changed": 0, "seconds": 2.4}, "seconds": 2.58}, "insights": {"score": {"value": 80, "label": "Good", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": true, "weight": 6, "advice": null}, {"id": "location", "label": "Location", "passed": true, "weight": 4, "advice": null}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": true, "weight": 4, "advice": null}, {"id": "summary", "label": "Summary of at least 25 words", "passed": false, "weight": 8, "advice": "Add a 2-4 line summary under your name saying what you do and what you are looking for."}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": false, "weight": 6, "advice": "List your main tools and skills in a dedicated skills section."}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": false, "weight": 6, "advice": "Keep the resume to one or two pages (roughly 250 to 1,000 words)."}]}, "career": {"total_years": 9.0, "positions": 2, "dated_positions": 2, "companies": 2, "average_tenure_months": 60, "longest_tenure": {"title": "Research and Development Engineer", "company": "The Innovation Lab", "months": 72}, "current_role": null, "first_year": 2027, "gaps": [], "overlapping_positions": 1, "timeline": [{"title": "Research and Development Engineer", "company": "The Innovation Lab", "start": "2030-01", "end": "2035-12", "is_current": false, "months": 72}, {"title": "Mechanical Engineer", "company": "Science and Tech Co.", "start": "2027-01", "end": "2030-12", "is_current": false, "months": 48}]}, "skills": {"total": 1, "category_source": "taxonomy", "by_category": [{"category": "Data science & ML", "count": 1, "skills": ["data analysis"]}], "used_in_experience": [{"skill": "data analysis", "mentions": 1}], "used_count": 1, "not_evidenced": [], "mentioned_not_listed": ["data analysis"]}, "bullets": {"total": 6, "per_position": 3.0, "positions_without_bullets": 0, "average_words": 13, "quantified": 3, "quantified_pct": 50, "action_start": 6, "action_start_pct": 100, "long": 0, "short": 0, "examples_without_numbers": ["Conducted comprehensive experiments and data analysis, leading to three published journal papers", "Collaborated with cross-functional teams to ideate and prototype innovative solutions for industry-specific challenges", "Supported the creation of detailed project reports and documentation for senior stakeholders"]}, "education": {"entries": 2, "highest_level": "master", "highest_label": "Master's level", "highest_degree": "Master of Science Mechanical Engineering", "institution": "North State University"}, "document": {"pages": 1, "words": 192, "sections": 4, "languages": 0, "certifications": 4, "projects": 0}, "suggestions": ["Add a 2-4 line summary under your name saying what you do and what you are looking for.", "List your main tools and skills in a dedicated skills section.", "Keep the resume to one or two pages (roughly 250 to 1,000 words).", "Skills used in your experience but missing from the skills section: data analysis."]}}, "seconds": 2.58}, {"name": "Black and White Simple Infographic Resume.pdf", "state": "done", "data": {"basic_info": {"name": "Daniel Gallego", "job_title": "UX Designer", "job_title_source": "header", "contacts": {"email": ["hello@reallygreatsite.com"], "phone": [], "linkedin": null, "github": null, "websites": ["https://www.reallygreatsite.com"], "other_profiles": []}, "location": {"raw": "123 Anywhere St., Any City", "city": "Any City", "region": null, "country": null, "postal_code": null, "is_remote": false}}, "summary": "UX Designer with a focus on delivering impactful results, eager to tackle dynamic challenges and apply creativity to craft intuitive user experiences. Demonstrated proficiency in project management, user-centric problem-solving, and seamless collaboration across teams. Skilled in leveraging state-of-the-art tools and methodologies to streamline processes and elevate user satisfaction", "skills": {"flat": ["Prototyping Tools", "User Research", "Information Architecture", "Interaction Design", "Visual Design", "Usability Heuristics", "Accessibility", "Responsive Design", "User Testing Tools"], "structured": {"General": ["Prototyping Tools", "User Research", "Information Architecture", "Interaction Design", "Visual Design", "Usability Heuristics", "Accessibility", "Responsive Design", "User Testing Tools"]}, "categorized": {}, "mentioned_in_text": []}, "experience": [{"title": "Instant Chartz App", "company": "Morcelle Program", "location": null, "date_range": "Jan 2023 - Present", "start_date": "2023-01", "end_date": null, "is_current": true, "duration_months": 46, "employment_type": null, "technologies": [], "description": null, "bullets": ["Led development of an advanced automation system, achieving a 15% increase in operational efficiency.", "Streamlined manufacturing processes, reducing production costs by 10%.", "Implemented preventive maintenance strategies, resulting in a 20% decrease in equipment downtime."]}, {"title": "System UX Engineer", "company": "XarrowAI Industries", "location": null, "date_range": "Feb 2021 - Dec 2022", "start_date": "2021-02", "end_date": "2022-12", "is_current": false, "duration_months": 23, "employment_type": null, "technologies": [], "description": null, "bullets": ["Designed and optimised a robotic control system, realizing a 12% performance improvement.", "Coordinated testing and validation, ensuring compliance with industry standards.", "Provided technical expertise, contributing to a 15% reduction in system failures."]}], "education": [{"institution": "University of Engineering", "degree": "UX Industrial Basics and General Application", "degree_level": null, "field_of_study": "Automotive Technology", "location": null, "date_range": "Aug 2016 - Oct 2019", "start_date": "2016-08", "end_date": "2019-10", "is_current": false, "gpa": null, "details": ["Thesis on \"Technological Advancements within the current Mechatronics Industry\"."]}, {"institution": "Engineering University", "degree": "Bachelor of Design", "degree_level": "bachelor", "field_of_study": "Process Engineering", "location": null, "date_range": "May 2014 - May 2016", "start_date": "2014-05", "end_date": "2016-05", "is_current": false, "gpa": null, "details": ["Relevant coursework in Structural Design and Project Management."]}], "projects": [], "certifications": [{"name": "Professional Design Engineer (PDE) License", "issuer": null, "date": null}, {"name": "Project Management Tech (PMT)", "issuer": null, "date": null}], "languages": [{"language": "English", "proficiency": null}, {"language": "French", "proficiency": null}, {"language": "Mandarin", "proficiency": null}], "awards": ["Most Innovative Employer of the Year (2021)", "Overall Best Employee Division Two (2024)", "Onboarding Project Lead (2023)"], "publications": [], "volunteer": [], "activities": [], "interests": [], "references": [], "other_sections": {}, "total_experience_years": 5.8, "metadata": {"parser_version": "2.0", "source": "Black and White Simple Infographic Resume.pdf", "backend": "pdfplumber", "pages": 1, "columns_per_page": [1], "sections_detected": [{"title": "SUMMARY", "type": "summary"}, {"title": "TECHNICAL SKILLS", "type": "skills"}, {"title": "PROFESSIONAL EXPERIENCE", "type": "experience"}, {"title": "EDUCATION", "type": "education"}, {"title": "Languages", "type": "languages"}, {"title": "Certifications", "type": "certifications"}, {"title": "Awards/Activities", "type": "awards"}], "total_lines": 42, "total_words": 254, "warnings": [], "llm": {"model": "Qwen/Qwen2.5-1.5B-Instruct", "calls": 2, "fields_changed": 1, "seconds": 2.2}, "seconds": 2.48}, "insights": {"score": {"value": 94, "label": "Strong", "checks": [{"id": "name", "label": "Name is clearly identifiable", "passed": true, "weight": 6, "advice": null}, {"id": "email", "label": "Email address", "passed": true, "weight": 6, "advice": null}, {"id": "phone", "label": "Phone number", "passed": false, "weight": 6, "advice": "Add a phone number with its country code."}, {"id": "location", "label": "Location", "passed": true, "weight": 4, "advice": null}, {"id": "link", "label": "LinkedIn, GitHub or portfolio link", "passed": true, "weight": 4, "advice": null}, {"id": "summary", "label": "Summary of at least 25 words", "passed": true, "weight": 8, "advice": null}, {"id": "experience", "label": "Work experience section", "passed": true, "weight": 10, "advice": null}, {"id": "dates", "label": "Every position has dates", "passed": true, "weight": 8, "advice": null}, {"id": "title_company", "label": "Every position has a title and an employer", "passed": true, "weight": 6, "advice": null}, {"id": "bullets", "label": "At least two bullet points per position", "passed": true, "weight": 8, "advice": null}, {"id": "numbers", "label": "At least 30% of bullets contain a number", "passed": true, "weight": 8, "advice": null}, {"id": "verbs", "label": "At least 60% of bullets start with an action word", "passed": true, "weight": 6, "advice": null}, {"id": "skills", "label": "At least 8 skills listed", "passed": true, "weight": 6, "advice": null}, {"id": "education", "label": "Education with institution", "passed": true, "weight": 8, "advice": null}, {"id": "length", "label": "Length of one to two pages", "passed": true, "weight": 6, "advice": null}]}, "career": {"total_years": 5.8, "positions": 2, "dated_positions": 2, "companies": 2, "average_tenure_months": 34, "longest_tenure": {"title": "Instant Chartz App", "company": "Morcelle Program", "months": 46}, "current_role": {"title": "Instant Chartz App", "company": "Morcelle Program", "months": 46}, "first_year": 2021, "gaps": [], "overlapping_positions": 0, "timeline": [{"title": "Instant Chartz App", "company": "Morcelle Program", "start": "2023-01", "end": "2026-10", "is_current": true, "months": 46}, {"title": "System UX Engineer", "company": "XarrowAI Industries", "start": "2021-02", "end": "2022-12", "is_current": false, "months": 23}]}, "skills": {"total": 9, "category_source": "taxonomy", "by_category": [{"category": "Other", "count": 9, "skills": ["Prototyping Tools", "User Research", "Information Architecture", "Interaction Design", "Visual Design", "Usability Heuristics", "Accessibility", "Responsive Design", "User Testing Tools"]}], "used_in_experience": [], "used_count": 0, "not_evidenced": ["Prototyping Tools", "User Research", "Information Architecture", "Interaction Design", "Visual Design", "Usability Heuristics", "Accessibility", "Responsive Design", "User Testing Tools"], "mentioned_not_listed": []}, "bullets": {"total": 6, "per_position": 3.0, "positions_without_bullets": 0, "average_words": 11, "quantified": 5, "quantified_pct": 83, "action_start": 6, "action_start_pct": 100, "long": 0, "short": 0, "examples_without_numbers": ["Coordinated testing and validation, ensuring compliance with industry standards."]}, "education": {"entries": 2, "highest_level": "bachelor", "highest_label": "Bachelor's level", "highest_degree": "Bachelor of Design Process Engineering", "institution": "Engineering University"}, "document": {"pages": 1, "words": 254, "sections": 7, "languages": 3, "certifications": 2, "projects": 0}, "suggestions": ["Add a phone number with its country code.", "Most listed skills never appear in your experience bullets. Mention the key ones where you used them."]}}, "seconds": 2.48}];
+    items.push(...data);
+    current = Math.min(+(params.get("item") || 0), items.length - 1);
+    tab = params.get("tab") || "overview";
+    render(); renderHistory();
+    if (!shot) {
+      document.getElementById("status").replaceChildren(
+        el("span", {class: "pill on"}, "Online preview"),
+        el("span", {class: "pill"}, items.length + " sample resumes, parsed in advance"));
+      document.getElementById("foot").textContent =
+        "Static preview of the web interface. The results shown were produced by the real parser and model.";
+    }
+  }, 50));
+})();
+</script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const items = [];            // {name, state: "busy"|"done"|"error", data, error, seconds}
+let current = -1, tab = "overview", llmAvailable = false;
+
+// ---------------------------------------------------------------- small DOM helpers
+function el(tag, attrs, ...kids) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return node;
+}
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtDate(iso) {
+  if (!iso) return "";
+  const [y, m] = iso.split("-");
+  return m ? MONTHS[+m - 1] + " " + y : y;
+}
+function fmtRange(e) {
+  const a = fmtDate(e.start_date), b = e.is_current ? "Present" : fmtDate(e.end_date);
+  if (a && b && a !== b) return a + " – " + b;
+  return a || b || "";
+}
+function fmtDuration(months) {
+  if (!months) return "";
+  const y = Math.floor(months / 12), m = months % 12;
+  return [y ? y + " yr" : "", m ? m + " mo" : ""].filter(Boolean).join(" ");
+}
+function safeUrl(u) {                      // only http(s) links become clickable
+  try { const p = new URL(u); return (p.protocol === "http:" || p.protocol === "https:") ? p.href : null; }
+  catch (e) { return null; }
+}
+function block(title, count, ...kids) {
+  return el("section", {class: "blk"},
+    el("h3", null, title, count ? el("span", {class: "n"}, count) : null), ...kids);
+}
+function chips(list, cls) {
+  return el("div", {class: "chips" + (cls ? " " + cls : "")}, list.map((s) => el("span", null, s)));
+}
+
+// ---------------------------------------------------------------- rendering
+function renderOverview(d) {
+  const b = d.basic_info, c = b.contacts, meta = d.metadata;
+  const name = b.name || "Name not found";
+  const initials = (b.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const contacts = el("div", {class: "contacts"});
+  for (const e of c.email || []) contacts.append(el("span", null, e));
+  for (const p of c.phone || []) contacts.append(el("span", null, p));
+  if (b.location && b.location.raw) contacts.append(el("span", null, b.location.raw));
+  const links = [["LinkedIn", c.linkedin], ["GitHub", c.github],
+                 ...(c.websites || []).map((w) => [w.replace(/^https?:\/\/(www\.)?/, ""), w]),
+                 ...(c.other_profiles || []).map((w) => [w.replace(/^https?:\/\/(www\.)?/, ""), w])];
+  for (const [label, url] of links) {
+    const href = url && safeUrl(url);
+    if (href) contacts.append(el("a", {href, target: "_blank", rel: "noopener noreferrer"}, label));
+  }
+  const stats = el("div", {class: "stats"},
+    d.total_experience_years !== null && d.total_experience_years !== undefined
+      ? el("div", {class: "stat"}, el("b", null, d.total_experience_years), el("span", null, "years of experience")) : null,
+    el("div", {class: "stat"}, el("b", null, d.experience.length), el("span", null, "positions")),
+    el("div", {class: "stat"}, el("b", null, d.skills.flat.length), el("span", null, "skills")),
+    d.insights ? el("div", {class: "stat"}, el("b", null, d.insights.score.value + "/100"), el("span", null, "completeness")) : null);
+
+  const out = [el("div", {class: "profile"},
+    el("div", {class: "avatar", "aria-hidden": "true"}, initials),
+    el("div", null,
+      el("h2", {class: b.name ? null : "missing"}, name),
+      b.job_title ? el("div", {class: "role"}, b.job_title,
+        b.job_title_source === "latest_experience" ? " (from the most recent position)" : "") : null,
+      contacts.childNodes.length ? contacts : null),
+    stats)];
+
+  if (meta.warnings && meta.warnings.length) {
+    out.push(el("div", {class: "notes"}, meta.warnings.map((w) => el("div", {class: "note"}, "Note: " + w))));
+  }
+  const body = el("div", {class: "body"});
+  out.push(body);
+
+  if (d.summary) body.append(block("Summary", 0, el("p", {class: "summary"}, d.summary)));
+
+  const jobs = (list) => list.map((e) => el("div", {class: "entry" + (e.is_current ? " now" : "")},
+    el("div", {class: "head"},
+      el("span", {class: "ttl" + (e.title ? "" : " missing")}, e.title || "Title not found"),
+      e.company ? el("span", {class: "org"}, "· " + e.company) : null,
+      e.is_current ? el("span", {class: "tag"}, "Current") : null,
+      el("span", {class: "when"}, fmtRange(e))),
+    el("div", {class: "meta"}, [e.location, fmtDuration(e.duration_months), e.employment_type, e.section]
+      .filter(Boolean).join(" · ")),
+    e.description ? el("div", {class: "desc"}, e.description) : null,
+    e.technologies && e.technologies.length ? el("div", {style: "margin-top:6px"}, chips(e.technologies, "tech")) : null,
+    e.bullets && e.bullets.length ? el("ul", null, e.bullets.map((x) => el("li", null, x))) : null));
+
+  if (d.experience.length) body.append(block("Experience", d.experience.length, jobs(d.experience)));
+
+  if (d.education.length) {
+    body.append(block("Education", d.education.length, d.education.map((e) => el("div", {class: "entry"},
+      el("div", {class: "head"},
+        el("span", {class: "ttl"}, [e.degree, e.field_of_study].filter(Boolean).join(" · ") || e.institution || "Entry"),
+        el("span", {class: "when"}, fmtRange(e))),
+      el("div", {class: "meta"}, [(e.degree || e.field_of_study) ? e.institution : null, e.location,
+        e.gpa ? "GPA " + e.gpa : null].filter(Boolean).join(" · ")),
+      e.details && e.details.length ? el("ul", null, e.details.map((x) => el("li", null, x))) : null))));
+  }
+
+  const groups = Object.entries(d.skills.structured || {});
+  if (d.skills.flat.length) {
+    const named = groups.filter(([g]) => g !== "General");
+    body.append(block("Skills", d.skills.flat.length,
+      named.length ? groups.map(([g, list]) => el("div", {class: "skillgroup"},
+        el("div", {class: "gname"}, g === "General" ? "Other" : g), chips(list)))
+        : chips(d.skills.flat)));
+  }
+
+  if (d.projects.length) {
+    body.append(block("Projects", d.projects.length, d.projects.map((p) => el("div", {class: "entry"},
+      el("div", {class: "head"}, el("span", {class: "ttl"}, p.name || "Project"),
+        p.subtitle ? el("span", {class: "org"}, "· " + p.subtitle) : null,
+        el("span", {class: "when"}, fmtRange(p))),
+      p.technologies && p.technologies.length ? el("div", {style: "margin-top:6px"}, chips(p.technologies, "tech")) : null,
+      p.bullets && p.bullets.length ? el("ul", null, p.bullets.map((x) => el("li", null, x))) : null))));
+  }
+
+  const small = el("div", {class: "grid2"});
+  if (d.languages.length) small.append(block("Languages", d.languages.length,
+    el("ul", {class: "plain"}, d.languages.map((l) => el("li", null, l.language + (l.proficiency ? " – " + l.proficiency : ""))))));
+  if (d.certifications.length) small.append(block("Certifications", d.certifications.length,
+    el("ul", {class: "plain"}, d.certifications.map((x) => el("li", null,
+      [x.name, x.issuer].filter(Boolean).join(" – ") + (x.date ? " (" + fmtDate(x.date) + ")" : ""))))));
+  for (const [key, title] of [["awards", "Awards"], ["publications", "Publications"], ["interests", "Interests"],
+                               ["references", "References"]]) {
+    if (d[key] && d[key].length) small.append(block(title, d[key].length,
+      key === "interests" ? chips(d[key]) : el("ul", {class: "plain"}, d[key].map((x) => el("li", null, x)))));
+  }
+  if (small.childNodes.length) body.append(small);
+
+  for (const [key, title] of [["volunteer", "Volunteering"], ["activities", "Activities"]]) {
+    if (d[key] && d[key].length) body.append(block(title, d[key].length, jobs(d[key])));
+  }
+  for (const [title, lines] of Object.entries(d.other_sections || {})) {
+    body.append(block(title, 0, el("ul", {class: "plain"}, lines.map((x) => el("li", null, x)))));
+  }
+
+  const llm = meta.llm;
+  body.append(block("About this result", 0, el("dl", {class: "kv"},
+    el("dt", null, "File"), el("dd", null, meta.source || ""),
+    el("dt", null, "Read with"), el("dd", null, (meta.backend || "") + (meta.pages ? " · " + meta.pages + " page(s)" : "")),
+    el("dt", null, "Sections found"), el("dd", null, (meta.sections_detected || []).map((s) => s.title || s.type).join(", ") || "none"),
+    el("dt", null, "Language model"), el("dd", null, llm ? llm.model + " · " + llm.fields_changed + " field(s) changed in " + llm.seconds + " s" : "not used"),
+    el("dt", null, "Time"), el("dd", null, (meta.seconds !== undefined ? meta.seconds + " s" : "")))));
+  return out;
+}
+
+// ---------------------------------------------------------------- insights
+const tipBox = el("div", {id: "tip", hidden: ""});
+document.body.append(tipBox);
+function tip(node, text) {
+  node.addEventListener("mousemove", (e) => {
+    tipBox.textContent = text; tipBox.hidden = false;
+    const w = tipBox.offsetWidth, h = tipBox.offsetHeight;
+    tipBox.style.left = Math.min(e.clientX + 14, window.innerWidth - w - 8) + "px";
+    tipBox.style.top = (e.clientY + 16 + h > window.innerHeight ? e.clientY - h - 10 : e.clientY + 16) + "px";
+  });
+  node.addEventListener("mouseleave", () => { tipBox.hidden = true; });
+  node.setAttribute("aria-label", text.replace(/\n/g, ", "));
+  return node;
+}
+const idx = (iso) => { const [y, m] = iso.split("-"); return (+y) * 12 + (+m || 1) - 1; };
+function hbars(rows, unit) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return rows.map((r) => el("div", {class: "hbar"},
+    el("span", {class: "name", title: r.name}, r.name),
+    el("div", {class: "rail"}, tip(el("div", {class: "fill", style: "width:" + (100 * r.value / max) + "%"}),
+      r.name + ": " + r.value + " " + unit + (r.detail ? "\n" + r.detail : ""))),
+    el("span", {class: "v"}, r.value)));
+}
+function meter(label, value, target, hint) {
+  return el("div", {class: "meter"},
+    el("div", {class: "top"}, el("span", null, label), el("b", null, value + "%")),
+    el("div", {class: "rail"},
+      el("div", {class: "fill", style: "width:" + Math.min(100, value) + "%"}),
+      el("div", {class: "target", style: "left:" + target + "%", title: "Target: " + target + "%"})),
+    el("div", {class: "hint"}, hint));
+}
+
+function renderInsights(d) {
+  const ins = d.insights;
+  const root = el("div", {class: "ins"});
+  if (!ins) { root.append(el("p", {class: "subtle", style: "padding-top:20px"}, "No statistics were returned for this file.")); return [root]; }
+  const s = ins.score, c = ins.career, b = ins.bullets, sk = ins.skills, ed = ins.education, doc = ins.document;
+  const passed = s.checks.filter((x) => x.passed).length;
+  const R = 56, CIRC = 2 * Math.PI * R;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 132 132");
+  for (const [cls, len] of [["track", CIRC], ["val", CIRC * s.value / 100]]) {
+    const circle = document.createElementNS(NS, "circle");
+    circle.setAttribute("class", cls); circle.setAttribute("cx", 66); circle.setAttribute("cy", 66); circle.setAttribute("r", R);
+    circle.setAttribute("stroke-dasharray", len + " " + CIRC);
+    svg.append(circle);
+  }
+  const tile = (value, label, sub) => el("div", {class: "tile"}, el("b", null, value), el("span", null, label),
+    sub ? el("small", {title: sub}, sub) : null);
+  root.append(el("div", {class: "hero"},
+    el("div", {class: "ring", role: "img", "aria-label": "Completeness score " + s.value + " out of 100"}, svg,
+      el("div", {class: "num"}, el("b", null, s.value), el("span", null, "out of 100"))),
+    el("div", null,
+      el("h2", null, "Completeness: " + s.label),
+      el("p", null, passed + " of " + s.checks.length + " checks passed. The score measures whether the resume contains what " +
+        "recruiters and screening software look for. It does not judge the candidate."))));
+  root.append(el("div", {class: "tiles"},
+    tile(c.total_years !== null && c.total_years !== undefined ? c.total_years : "–", "years of experience",
+         c.first_year ? "since " + c.first_year : null),
+    tile(c.positions, "positions", c.companies ? c.companies + " employer(s)" : null),
+    tile(c.average_tenure_months ? fmtDuration(c.average_tenure_months) : "–", "average tenure",
+         c.longest_tenure ? "longest " + fmtDuration(c.longest_tenure.months) : null),
+    tile(sk.total, "skills listed", sk.used_count + " seen in experience"),
+    tile(ed.highest_label || "–", "highest education", ed.institution),
+    tile(doc.words || "–", "words", doc.pages ? doc.pages + " page(s)" : null)));
+
+  // career timeline
+  if (c.timeline.length) {
+    const t0 = Math.min(...c.timeline.map((t) => idx(t.start))), t1 = Math.max(...c.timeline.map((t) => idx(t.end))) + 1;
+    const y0 = Math.floor(t0 / 12), y1 = Math.ceil(t1 / 12), span = Math.max(1, (y1 - y0) * 12);
+    const pos = (i) => 100 * (i - y0 * 12) / span;
+    const step = Math.max(1, Math.ceil((y1 - y0) / 8));
+    const axis = el("div", {class: "axis"});
+    for (let y = y0; y <= y1; y += step) axis.append(el("span", {style: "left:" + pos(y * 12) + "%"}, y));
+    const tl = el("div", {class: "tl"}, axis);
+    const tick = 100 * step / (y1 - y0);
+    for (const t of c.timeline) {
+      const track = el("div", {class: "track", style: "background-size:" + tick + "% 100%"});
+      for (const g of c.gaps) {
+        if (g.during_education) continue;
+        track.append(el("div", {class: "gap", style: "left:" + pos(idx(g.from)) + "%;width:" + (100 * g.months / span) + "%"}));
+      }
+      track.append(tip(el("div", {class: "bar" + (t.is_current ? " now" : ""),
+          style: "left:" + pos(idx(t.start)) + "%;width:" + (100 * t.months / span) + "%"}),
+        (t.title || "Position") + (t.company ? "\n" + t.company : "") + "\n" + fmtDate(t.start) + " – " +
+        (t.is_current ? "Present" : fmtDate(t.end)) + " (" + fmtDuration(t.months) + ")"));
+      tl.append(el("div", {class: "row"},
+        el("div", {class: "lab", title: (t.title || "") + (t.company ? " · " + t.company : "")},
+          t.title || "Position", t.company ? el("small", null, " · " + t.company) : null), track));
+    }
+    const openGaps = c.gaps.filter((g) => !g.during_education);
+    root.append(block("Career timeline", c.timeline.length, tl,
+      el("div", {class: "legend"}, el("span", null, el("i", null), "Current position"),
+        el("span", null, el("i", {class: "past"}), "Past position"),
+        openGaps.length ? el("span", null, el("i", {class: "gp"}), "Gap of 4 months or more") : null),
+      c.gaps.length ? el("p", {class: "subtle", style: "margin-top:8px"}, "Gaps between positions: " +
+        c.gaps.map((g) => fmtDate(g.from) + " – " + fmtDate(g.to) + " (" + fmtDuration(g.months) +
+          (g.during_education ? ", during studies" : "") + ")").join("; ")) : null,
+      c.dated_positions < c.positions ? el("p", {class: "subtle"},
+        (c.positions - c.dated_positions) + " position(s) have no dates and are not on the chart.") : null));
+  }
+
+  // skills
+  if (sk.total) {
+    const two = el("div", {class: "grid2"});
+    two.append(block(sk.category_source === "resume" ? "Skills by category" : "Skills by type", 0,
+      hbars(sk.by_category.slice(0, 10).map((g) => ({name: g.category, value: g.count, detail: g.skills.slice(0, 12).join(", ")})), "skill(s)")));
+    if (sk.used_in_experience.length) two.append(block("Skills most used in your experience", 0,
+      hbars(sk.used_in_experience.slice(0, 10).map((g) => ({name: g.skill, value: g.mentions})), "mention(s)")));
+    root.append(two);
+    if (sk.not_evidenced.length && b.total) root.append(block("Listed but never mentioned in a position", sk.not_evidenced.length,
+      chips(sk.not_evidenced)));
+    if (sk.mentioned_not_listed.length) root.append(block("Used in your experience but not in the skills section",
+      sk.mentioned_not_listed.length, chips(sk.mentioned_not_listed, "tech")));
+  }
+
+  // bullets
+  if (b.total) {
+    root.append(block("How the experience is written", 0,
+      el("div", {class: "meters"},
+        meter("Bullets with a number", b.quantified_pct, 30, b.quantified + " of " + b.total + " bullets quantify a result. Aim for 30% or more."),
+        meter("Bullets starting with an action word", b.action_start_pct, 60, b.action_start + " of " + b.total + ". Aim for 60% or more.")),
+      el("div", {class: "tiles"},
+        tile(b.total, "bullet points"), tile(b.per_position, "per position"),
+        tile(b.average_words, "words per bullet"), tile(b.long, "over 40 words"))));
+  }
+
+  // checklist + suggestions
+  root.append(block("Checklist", passed + " / " + s.checks.length, el("div", {class: "checks"},
+    s.checks.map((x) => el("div", {class: "check " + (x.passed ? "ok" : "no")},
+      el("span", {class: "ic", "aria-hidden": "true"}, x.passed ? "✓" : "✕"),
+      el("span", null, x.label + (x.passed ? "" : " (missing)"), x.advice ? el("span", {class: "adv"}, x.advice) : null))))));
+  if (ins.suggestions.length) root.append(block("What to improve", ins.suggestions.length,
+    el("ol", {class: "todo"}, ins.suggestions.map((x) => el("li", null, x)))));
+  else root.append(block("What to improve", 0, el("p", {class: "subtle"}, "Nothing flagged.")));
+  return [root];
+}
+
+function render() {
+  const main = $("main");
+  main.replaceChildren();
+  const it = items[current];
+  if (!it) { main.append($("emptyTpl").content.cloneNode(true)); return; }
+  if (it.state === "busy") {
+    main.append(el("div", {class: "busy"}, el("div", {class: "spinner"}), "Parsing " + it.name + " …"));
+    return;
+  }
+  if (it.state === "error") {
+    main.append(el("div", {class: "error", role: "alert"}, el("b", null, it.name + ": "), it.error));
+    return;
+  }
+  const jsonText = JSON.stringify(it.data, null, 2);
+  const copyBtn = el("button", {class: "btn", onclick: async () => {
+    try { await navigator.clipboard.writeText(jsonText); copyBtn.textContent = "Copied"; }
+    catch (e) { copyBtn.textContent = "Copy failed"; }
+    setTimeout(() => { copyBtn.textContent = "Copy JSON"; }, 1500);
+  }}, "Copy JSON");
+  const saveBtn = el("button", {class: "btn", onclick: () => {
+    const a = el("a", {href: URL.createObjectURL(new Blob([jsonText], {type: "application/json"})),
+                       download: it.name.replace(/\.[^.]+$/, "") + ".parsed.json"});
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }}, "Download JSON");
+  const tabBtn = (id, label) => el("button", {class: "tab", role: "tab", "aria-selected": String(tab === id),
+    onclick: () => { tab = id; render(); }}, label);
+  main.append(el("div", {class: "tabs", role: "tablist"},
+    tabBtn("overview", "Overview"), tabBtn("insights", "Insights"), tabBtn("json", "JSON"),
+    el("span", {class: "spacer"}), el("button", {class: "btn", onclick: () => window.print()}, "Print"), copyBtn, saveBtn));
+  tipBox.hidden = true;
+  if (tab === "json") main.append(el("pre", {class: "json"}, jsonText));
+  else if (tab === "insights") main.append(...renderInsights(it.data));
+  else main.append(...renderOverview(it.data));
+}
+
+function renderHistory() {
+  $("history").hidden = items.length === 0;
+  $("historyList").replaceChildren(...items.map((it, i) => el("li", null,
+    el("button", {class: i === current ? "active" : null, onclick: () => { current = i; render(); renderHistory(); }},
+      el("span", {class: "fname", title: it.name}, it.name),
+      el("span", {class: "t" + (it.state === "error" ? " err" : "")},
+        it.state === "busy" ? "…" : it.state === "error" ? "failed" : (it.seconds + " s"))))).reverse());
+}
+
+// ---------------------------------------------------------------- upload
+async function parseFile(file) {
+  const it = {name: file.name, state: "busy"};
+  items.push(it);
+  current = items.length - 1;
+  render(); renderHistory();
+  const form = new FormData();
+  form.append("file", file);
+  const useLlm = llmAvailable && $("llm").checked;
+  try {
+    const resp = await fetch("/parse?llm=" + (useLlm ? "1" : "0"), {method: "POST", body: form});
+    const data = await resp.json().catch(() => ({error: "The server returned an unreadable answer."}));
+    if (!resp.ok) throw new Error(data.error || ("Request failed (" + resp.status + ")"));
+    it.state = "done"; it.data = data; it.seconds = data.metadata.seconds;
+  } catch (e) {
+    it.state = "error"; it.error = e.message || "Could not reach the server.";
+  }
+  render(); renderHistory();
+}
+async function parseAll(fileList) {
+  for (const f of Array.from(fileList)) await parseFile(f);   // one at a time: the model is not parallel
+}
+
+const drop = $("drop"), input = $("file");
+drop.addEventListener("click", () => input.click());
+drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
+input.addEventListener("change", () => { if (input.files.length) parseAll(input.files); input.value = ""; });
+for (const ev of ["dragenter", "dragover"]) window.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
+for (const ev of ["dragleave", "drop"]) window.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); });
+window.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.files.length) parseAll(e.dataTransfer.files); });
+
+// ---------------------------------------------------------------- start-up
+(async function init() {
+  const tpl = el("template", {id: "emptyTpl"});
+  tpl.content.append($("empty"));
+  document.body.append(tpl);
+  render();
+  try {
+    const h = await (await fetch("/health")).json();
+    llmAvailable = Boolean(h.llm);
+    $("status").append(el("span", {class: "pill on"}, "Service running"),
+      el("span", {class: "pill" + (h.llm ? " on" : "")}, h.llm ? "Language model ready" : "Language model off"));
+    $("foot").textContent = "Parser version " + h.parser_version + (h.llm ? " · model " + h.llm : "");
+    if (!h.llm) {
+      $("llm").disabled = true; $("llmOpt").classList.add("disabled");
+      $("llmHint").textContent = h.llm_error ? "Unavailable: " + h.llm_error
+        : "Not enabled on this server (start it with CV_LLM_BACKEND=local).";
+    } else { $("llm").checked = true; }
+  } catch (e) {
+    $("status").append(el("span", {class: "pill off"}, "Service not reachable"));
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Only for CV_LLM_BACKEND=local (the api backend needs nothing extra)
+torch>=2.2
+transformers>=4.45
