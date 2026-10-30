@@ -6,7 +6,7 @@ Drop in a PDF, Word file, text file or a scanned page. You get the person's prof
 work history, education, skills, languages and certifications as JSON, plus a completeness score, a
 career timeline and a list of concrete suggestions.
 
-**[Project page](__PAGES_URL__)** · **[Interactive preview](__PAGES_URL__demo.html)** (pre-parsed samples, no install)
+**[Project page](https://menjliaymen.github.io/resume-parser/)** · **[Interactive preview](https://menjliaymen.github.io/resume-parser/demo.html)** (pre-parsed samples, no install)
 
 ![Overview of a parsed resume](docs/screenshots/overview.png)
 
@@ -33,7 +33,7 @@ career timeline and a list of concrete suggestions.
 ## Quick start
 
 ```
-git clone __REPO_URL__.git
+git clone https://github.com/MenjliAymen/resume-parser.git
 cd resume-parser
 python -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
