@@ -1,0 +1,6 @@
+# Optional NER refinement with oksomu/resume-ner (DistilBERT, ONNX export; no torch, no LLM).
+# The model (~260 MB) downloads from Hugging Face on first use and is cached.
+onnxruntime>=1.17
+tokenizers>=0.15
+huggingface_hub>=0.20
+numpy>=1.24

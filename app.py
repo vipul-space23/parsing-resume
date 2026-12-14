@@ -6,6 +6,7 @@ HTTP service for the resume parser (FastAPI).
     POST /parse       multipart form, field "file"  ->  parsed resume as JSON, plus an
                       "insights" block (statistics, completeness score, suggestions)
                       ?llm=0 skips the LLM refinement for that request
+                      ?ner=0 skips the NER refinement for that request
                       ?extractor=auto|native|docling overrides CV_EXTRACTOR for that request
     GET  /docs        interactive API documentation (Swagger UI)
 
@@ -13,7 +14,8 @@ Run (development):   python app.py
 Run (production):    uvicorn app:app --host 0.0.0.0 --port 8000
 
 Environment: PORT (default 8000), MAX_UPLOAD_MB (default 10), CV_DOCLING_PRELOAD (1 loads
-the Docling models at start-up), the CV_LLM_* variables documented in llm_refiner.py and
+the Docling models at start-up), the CV_NER* variables documented in ner_refiner.py, the
+CV_LLM_* variables documented in llm_refiner.py and
 the CV_EXTRACTOR / CV_DOCLING_* variables documented in docling_extractor.py.
 """
 
@@ -44,9 +46,10 @@ ALLOWED = {".pdf", ".docx", ".doc", ".txt", ".md", ".rtf", ".odt", ".html", ".ht
 MAX_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "10")) * 1024 * 1024
 UI_DIR = Path(__file__).resolve().parent / "ui"
 
-_plain = cvparsing.ResumeParser()
 _refined: Optional[cvparsing.ResumeParser] = None
 _llm_error: Optional[str] = None
+_ner = None                           # ner_refiner.NERRefiner when CV_NER=on
+_ner_error: Optional[str] = None
 _docling_error: Optional[str] = None
 _llm_lock = threading.Lock()          # one generation at a time: the model is not re-entrant
 
@@ -64,6 +67,19 @@ def _load_llm() -> None:
         logger.error("LLM refinement disabled: %s", exc)
 
 
+def _load_ner() -> None:
+    """Load the NER model once at start-up (CV_NER=on). onnxruntime sessions are thread-safe."""
+    global _ner, _ner_error
+    try:
+        from ner_refiner import ner_from_env
+        _ner = ner_from_env()
+        if _ner is not None:
+            logger.info("NER refinement enabled: %s", _ner.model.name)
+    except Exception as exc:  # noqa: BLE001 - the service still works without the model
+        _ner_error = str(exc)
+        logger.error("NER refinement disabled: %s", exc)
+
+
 def _load_docling() -> None:
     global _docling_error
     if not docling_extractor.available():
@@ -78,6 +94,7 @@ def _load_docling() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    _load_ner()
     _load_llm()
     _load_docling()
     yield
@@ -102,6 +119,8 @@ def health() -> dict:
         "parser_version": cvparsing.PARSER_VERSION,
         "llm": _refined.refiner.backend.name if _refined else None,
         "llm_error": _llm_error,
+        "ner": _ner.model.name if _ner else None,
+        "ner_error": _ner_error,
         "extractor": docling_extractor.mode(),
         "docling": docling_extractor.available(),
         "docling_error": _docling_error,
@@ -133,6 +152,7 @@ def _save_upload(upload: UploadFile, ext: str) -> Optional[str]:
 def parse(
     file: Optional[UploadFile] = File(None, description="The resume file"),
     llm: str = Query("1", description="0 skips the LLM refinement for this request"),
+    ner: str = Query("1", description="0 skips the NER refinement for this request"),
     extractor: Optional[str] = Query(None, description="auto, native or docling"),
 ):
     if file is None or not file.filename:
@@ -143,6 +163,9 @@ def parse(
     if extractor is not None and extractor.lower() not in ("auto", "native", "docling"):
         return _error(400, "extractor must be auto, native or docling.")
     use_llm = _refined is not None and llm.lower() not in ("0", "false", "no")
+    use_ner = _ner is not None and ner.lower() not in ("0", "false", "no")
+    refiners = ([_ner] if use_ner else []) + ([_refined.refiner] if use_llm else [])
+    parser = cvparsing.ResumeParser(refiners or None)     # cheap: only holds references
     started = time.time()
     tmp = _save_upload(file, ext)
     if tmp is None:
@@ -150,9 +173,9 @@ def parse(
     try:
         if use_llm:
             with _llm_lock:
-                result = _refined.parse(tmp, extractor)
+                result = parser.parse(tmp, extractor)
         else:
-            result = _plain.parse(tmp, extractor)
+            result = parser.parse(tmp, extractor)
     except ValueError as exc:                 # unreadable / empty / scanned without OCR
         return _error(422, str(exc))
     except Exception:  # noqa: BLE001

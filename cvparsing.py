@@ -1367,10 +1367,14 @@ def _ocr_pages(path: str) -> List[Tuple[List[_W], list, float]]:
             bottoms = sorted(data["top"][i] + data["height"][i] for i in idxs)
             top, bottom = tops[len(tops) // 2] / scale, bottoms[len(bottoms) // 2] / scale
             size = max(round((bottom - top) * 0.95, 1), 4.0)
-            for n, i in enumerate(sorted(idxs, key=lambda i: data["left"][i])):
+            ordered = sorted(idxs, key=lambda i: data["left"][i])
+            for n, i in enumerate(ordered):
                 txt = clean_text(data["text"][i]).strip()
                 if n == 0 and len(idxs) >= 3 and txt in _OCR_BULLETS:
                     txt = "•"                  # a bullet dot read as a letter
+                elif (n == len(ordered) - 1 and n > 0 and len(txt) <= 2
+                      and not re.search(r"\w", txt)):
+                    continue                   # an icon read as a symbol: "Chicago, IL +"
                 x, w = data["left"][i] / scale, data["width"][i] / scale
                 words.append(_W(txt, x, x + w, top, bottom, size, ""))
         pages.append((words, [], img.height / scale))
@@ -1640,7 +1644,8 @@ def _is_place_word(part: str) -> bool:
 
 def parse_location(text: str, allow_single: bool = False) -> Optional[Dict[str, Any]]:
     """'City, ST' / 'City, Country' / 'Remote' -> dict, else None."""
-    s = text.strip(" \t,;|/-()\u00b7\u2022")
+    # also strip icons an OCR engine reads as symbols ("Nashville, TN =", "Chicago, IL +")
+    s = text.strip(" \t,;|/-()\u00b7\u2022\u00bb\u00ab=+~*>\u00a9\u00ae\u00b0")
     if not s or len(s) > 60 or re.search(r"[@:]|https?|www\.", s):
         return None
     if REMOTE_RX.fullmatch(fold(s)):
@@ -3521,18 +3526,27 @@ class ResumeParser:
                 "total_words": sum(l.nwords for l in doc.lines),
                 "warnings": warnings,
                 "llm": None,
+                "ner": None,
             },
+            # for a refiner (cells kept apart); removed in _refine
+            "_text": "\n".join(" | ".join(re.sub(r"\s+", " ", c).strip() for c in l.cells)
+                               for l in doc.lines),
         }
         return self._refine(result) if refine else result
 
     def _refine(self, result: Dict[str, Any]) -> Dict[str, Any]:
-        """Run the optional LLM refiner, then drop the internal ``_raw`` fields."""
-        if self.refiner is not None:
+        """Run the optional refiner(s) (NER, LLM), then drop the internal ``_raw`` / ``_text``."""
+        refiners = self.refiner if isinstance(self.refiner, (list, tuple)) else [self.refiner]
+        for refiner in refiners:
+            if refiner is None:
+                continue
             try:
-                self.refiner.refine(result)
+                refiner.refine(result)
             except Exception as exc:  # noqa: BLE001 - the rule-based result stays valid
-                logger.warning("LLM refinement failed: %s", exc)
-                result["metadata"]["warnings"].append(f"llm refinement failed: {exc}")
+                kind = getattr(refiner, "kind", "llm")          # "llm" | "ner"
+                logger.warning("%s refinement failed: %s", kind.upper(), exc)
+                result["metadata"]["warnings"].append(f"{kind} refinement failed: {exc}")
+        result.pop("_text", None)
         for key in ("experience", "education", "volunteer", "activities"):
             for entry in result[key]:
                 entry.pop("_raw", None)
@@ -3647,6 +3661,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--llm", action="store_true",
                     help="refine education / unclear job headers with a small LLM "
                          "(see llm_refiner.py; local model unless CV_LLM_BACKEND says otherwise)")
+    ap.add_argument("--ner", action="store_true",
+                    help="fill fields the rules missed with the oksomu/resume-ner model "
+                         "(ONNX, no LLM; see ner_refiner.py and requirements-ner.txt)")
     ap.add_argument("--extractor", choices=("auto", "native", "docling"), default=None,
                     help="text extraction: native readers, Docling, or auto (native, with Docling "
                          "as a fallback for scans, ruled tables and weak results; the default)")
@@ -3672,12 +3689,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     if out_dir:
         out_dir.mkdir(parents=True, exist_ok=True)
 
-    refiner = None
+    refiners: List[Any] = []
+    if args.ner:
+        import ner_refiner
+        os.environ["CV_NER"] = "on"
+        refiners.append(ner_refiner.ner_from_env())
     if args.llm:
         import llm_refiner
         os.environ.setdefault("CV_LLM_BACKEND", "local")
-        refiner = llm_refiner.refiner_from_env()
-    parser, failed = ResumeParser(refiner, args.extractor), 0
+        refiners.append(llm_refiner.refiner_from_env())
+    parser, failed = ResumeParser(refiners or None, args.extractor), 0
     for f in files:
         try:
             if args.debug:

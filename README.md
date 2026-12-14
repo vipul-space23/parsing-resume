@@ -84,6 +84,7 @@ automatic decisions about candidates.
 |---|---|
 | `cvparsing.py` | The parser. Usable as a library or from the command line. |
 | `docling_extractor.py` | Optional Docling extraction, used as a fallback for scans and table resumes. |
+| `ner_refiner.py` | Optional NER gap-filling with `oksomu/resume-ner` (ONNX, no LLM). |
 | `llm_refiner.py` | Optional LLM refinement (local model or any OpenAI-compatible server). |
 | `cv_insights.py` | Statistics, completeness score and suggestions computed from a parsed resume. |
 | `app.py` | HTTP service (FastAPI): web interface, `/parse`, `/health`, `/docs`. |
@@ -112,6 +113,7 @@ venv\Scripts\python.exe cvparsing.py resume.pdf                 # -> resume.pars
 venv\Scripts\python.exe cvparsing.py folder_of_cvs -o out_dir   # batch
 venv\Scripts\python.exe cvparsing.py resume.pdf --stdout
 venv\Scripts\python.exe cvparsing.py resume.pdf --debug         # show lines and sections
+venv\Scripts\python.exe cvparsing.py resume.pdf --ner           # fill gaps with the NER model
 venv\Scripts\python.exe cvparsing.py resume.pdf --llm           # with LLM refinement
 venv\Scripts\python.exe cvparsing.py resume.pdf --extractor docling   # force Docling
 ```
@@ -159,6 +161,10 @@ parsing). Put it behind your own gateway or reverse proxy before exposing it to 
 |---|---|---|
 | `PORT` | `8000` | Port used by `python app.py` and the Docker image |
 | `MAX_UPLOAD_MB` | `10` | Upload size limit |
+| `CV_NER` | `off` | `on` loads the NER model at start-up (`run.bat ner` sets it) |
+| `CV_NER_MODEL` | `oksomu/resume-ner` | Hugging Face repo id, or a local folder with `config.json`, `tokenizer.json`, `onnx/model.onnx` |
+| `CV_NER_QUANTIZED` | `0` | `1` uses the int8 model (65 MB instead of 260 MB, slightly less exact) |
+| `CV_NER_MIN_SCORE` | `0.80` | Minimum confidence for a span (skills always need 0.90) |
 | `CV_LLM_BACKEND` | `off` | `off`, `local` or `api` |
 | `CV_LLM_MODEL` | `Qwen/Qwen2.5-1.5B-Instruct` | Model id (local) or model name (api) |
 | `CV_LLM_BASE_URL` | – | OpenAI-compatible base URL, e.g. `http://localhost:11434/v1` |
@@ -195,6 +201,27 @@ tables read cell by cell, so they only go through Docling with `CV_EXTRACTOR=doc
 
 - `native` never uses Docling.
 - `docling` always uses it (and falls back to the native result if it fails).
+
+## The NER refinement
+
+[`oksomu/resume-ner`](https://huggingface.co/oksomu/resume-ner) is a small DistilBERT model
+(Apache-2.0) that tags words as NAME, EMAIL, PHONE, LOCATION, COMPANY, TITLE, DATE, DEGREE,
+FIELD, INSTITUTION, SKILL, CERT or LANGUAGE. It runs with onnxruntime: no PyTorch, no language
+model, about 0.1–1 s per resume on a CPU. Install with `pip install -r requirements-ner.txt`;
+the model (about 260 MB) downloads on first use. Start with `run.bat ner`, `CV_NER=on` or `--ner`.
+
+The rules stay in charge. NER only **fills fields the rules left empty** and never overwrites a
+value they found:
+
+- name, email, phone and location, from spans near the top of the resume;
+- a missing job title or company, from that entry's own lines;
+- a missing institution, degree or field of study;
+- skills mentioned in the text but not listed (confidence 0.90 or more, pieces of longer
+  capitalised phrases dropped), under the `Detected (NER)` skill category;
+- certifications and languages, only when the rules found none.
+
+Every value is a span cut out of the resume text. `metadata.ner` lists what was filled.
+The model is English only and weaker on OCR text. `?ner=0` skips it for one API request.
 
 ## The LLM refinement
 

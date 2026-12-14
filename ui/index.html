@@ -214,6 +214,11 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; text-align: c
       </div>
       <input type="file" id="file" hidden multiple
              accept=".pdf,.docx,.doc,.txt,.md,.rtf,.odt,.html,.htm,.png,.jpg,.jpeg,.tif,.tiff">
+      <label class="opt" id="nerOpt">
+        <input type="checkbox" id="ner">
+        <span>Fill gaps with the NER model
+          <span class="hint" id="nerHint">Adds names, companies, titles, schools and skills the rules missed. Fast.</span></span>
+      </label>
       <label class="opt" id="llmOpt">
         <input type="checkbox" id="llm">
         <span>Refine with the language model
@@ -239,7 +244,7 @@ footer { margin-top: 18px; color: var(--muted); font-size: 12.5px; text-align: c
 "use strict";
 const $ = (id) => document.getElementById(id);
 const items = [];            // {name, state: "busy"|"done"|"error", data, error, seconds}
-let current = -1, tab = "overview", llmAvailable = false;
+let current = -1, tab = "overview", llmAvailable = false, nerAvailable = false;
 
 // ---------------------------------------------------------------- small DOM helpers
 function el(tag, attrs, ...kids) {
@@ -386,11 +391,14 @@ function renderOverview(d) {
     body.append(block(title, 0, el("ul", {class: "plain"}, lines.map((x) => el("li", null, x)))));
   }
 
-  const llm = meta.llm;
+  const llm = meta.llm, ner = meta.ner;
+  const nerText = ner ? ner.model + " · " + (ner.fields_filled.length
+    ? "filled " + ner.fields_filled.join(", ") : "nothing missing") + " · " + ner.seconds + " s" : "not used";
   body.append(block("About this result", 0, el("dl", {class: "kv"},
     el("dt", null, "File"), el("dd", null, meta.source || ""),
     el("dt", null, "Read with"), el("dd", null, (meta.backend || "") + (meta.pages ? " · " + meta.pages + " page(s)" : "")),
     el("dt", null, "Sections found"), el("dd", null, (meta.sections_detected || []).map((s) => s.title || s.type).join(", ") || "none"),
+    el("dt", null, "NER model"), el("dd", null, nerText),
     el("dt", null, "Language model"), el("dd", null, llm ? llm.model + " · " + llm.fields_changed + " field(s) changed in " + llm.seconds + " s" : "not used"),
     el("dt", null, "Time"), el("dd", null, (meta.seconds !== undefined ? meta.seconds + " s" : "")))));
   return out;
@@ -588,8 +596,10 @@ async function parseFile(file) {
   const form = new FormData();
   form.append("file", file);
   const useLlm = llmAvailable && $("llm").checked;
+  const useNer = nerAvailable && $("ner").checked;
   try {
-    const resp = await fetch("/parse?llm=" + (useLlm ? "1" : "0"), {method: "POST", body: form});
+    const resp = await fetch("/parse?llm=" + (useLlm ? "1" : "0") + "&ner=" + (useNer ? "1" : "0"),
+                             {method: "POST", body: form});
     const data = await resp.json().catch(() => ({error: "The server returned an unreadable answer."}));
     if (!resp.ok) throw new Error(data.error || ("Request failed (" + resp.status + ")"));
     it.state = "done"; it.data = data; it.seconds = data.metadata.seconds;
@@ -619,9 +629,17 @@ window.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.fi
   try {
     const h = await (await fetch("/health")).json();
     llmAvailable = Boolean(h.llm);
+    nerAvailable = Boolean(h.ner);
     $("status").append(el("span", {class: "pill on"}, "Service running"),
+      el("span", {class: "pill" + (h.ner ? " on" : "")}, h.ner ? "NER model ready" : "NER model off"),
       el("span", {class: "pill" + (h.llm ? " on" : "")}, h.llm ? "Language model ready" : "Language model off"));
-    $("foot").textContent = "Parser version " + h.parser_version + (h.llm ? " · model " + h.llm : "");
+    $("foot").textContent = "Parser version " + h.parser_version + (h.ner ? " · NER " + h.ner : "")
+      + (h.llm ? " · model " + h.llm : "");
+    if (!h.ner) {
+      $("ner").disabled = true; $("nerOpt").classList.add("disabled");
+      $("nerHint").textContent = h.ner_error ? "Unavailable: " + h.ner_error
+        : "Not enabled on this server (start it with run.bat ner, or CV_NER=on).";
+    } else { $("ner").checked = true; }
     if (!h.llm) {
       $("llm").disabled = true; $("llmOpt").classList.add("disabled");
       $("llmHint").textContent = h.llm_error ? "Unavailable: " + h.llm_error

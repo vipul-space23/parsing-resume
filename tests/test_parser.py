@@ -459,3 +459,82 @@ def test_api_rejects_large_upload(client, monkeypatch):
     monkeypatch.setattr(service, "MAX_BYTES", 10)
     resp = client.post("/parse", files={"file": ("cv.txt", io.BytesIO(b"x" * 100))})
     assert resp.status_code == 413
+
+
+# ----------------------------------------------------------------- NER refiner (no model download)
+import ner_refiner  # noqa: E402
+
+
+class FakeNER:
+    """Stands in for NERModel: tags the given phrases wherever they occur."""
+    name = "fake-ner"
+
+    def __init__(self, tags):
+        self.tags = tags                       # [(label, phrase, score)]
+
+    def entities(self, text):
+        out = []
+        for label, phrase, score in self.tags:
+            i = text.find(phrase)
+            if i >= 0:
+                out.append({"label": label, "text": phrase, "start": i, "end": i + len(phrase),
+                            "score": score})
+        return sorted(out, key=lambda e: e["start"])
+
+
+@pytest.mark.parametrize("raw,clean", [
+    ("Pandas,", "Pandas"), ("Flask)", "Flask"), ("(MySQL", "MySQL"), ("B.S.", "B.S."),
+    ("C++", "C++"), ("Python.", "Python"), ("NoSQL (MongoDB)", "NoSQL (MongoDB)"),
+])
+def test_ner_clean_span(raw, clean):
+    assert ner_refiner._clean_span(raw) == clean
+
+
+def test_ner_part_of_phrase():
+    t = "Customer Segmentation\nSkilled in React.js, Node.js\nWine Quality Prediction: x"
+    assert ner_refiner._part_of_phrase(t, 0, 8)                       # Customer
+    i = t.index("React.js")
+    assert not ner_refiner._part_of_phrase(t, i, i + 8)
+    i = t.index("Quality Prediction")
+    assert ner_refiner._part_of_phrase(t, i, i + 18)                  # after "Wine"
+
+
+def test_ner_only_fills_gaps():
+    text = "Quantum Widgets, Data Engineer, Dagster, Snowflake"
+    tags = [("COMPANY", "Totally Different Co", 0.99), ("SKILL", "Dagster", 0.99),
+            ("SKILL", "Snowflake", 0.5), ("NAME", "Jane Roe", 0.99)]
+    fake = FakeNER(tags)
+    result = PARSER.parse_text(EN)
+    result["_text"] = "Jane Roe\n" + text
+    result["experience"][0]["_raw"] = "Totally Different Co"
+    before = (result["basic_info"]["name"], result["experience"][0]["company"])
+    ner_refiner.NERRefiner(fake).refine(result)
+    # values the rules found are never overwritten
+    assert (result["basic_info"]["name"], result["experience"][0]["company"]) == before
+    assert "Dagster" in result["skills"]["flat"]                       # new, confident
+    assert "Snowflake" not in result["skills"]["flat"]                 # below 0.90
+    assert result["metadata"]["ner"]["model"] == "fake-ner"
+
+
+def test_ner_fills_missing_company_and_school():
+    result = PARSER.parse_text(EN)
+    result["_text"] = ""
+    job, school = result["experience"][0], result["education"][0]
+    job["company"], job["_raw"] = None, "Engineer at Acme Robotics"
+    school["institution"], school["_raw"] = None, "BSc Physics, Lakeside University"
+    fake = FakeNER([("COMPANY", "Acme Robotics", 0.97), ("INSTITUTION", "Lakeside University", 0.95)])
+    ner_refiner.NERRefiner(fake).refine(result)
+    assert job["company"] == "Acme Robotics" and school["institution"] == "Lakeside University"
+    assert "experience[0].company" in result["metadata"]["ner"]["fields_filled"]
+
+
+def test_ner_failure_keeps_rule_based_result():
+    class Broken:
+        name = "broken"
+
+        def entities(self, text):
+            raise RuntimeError("model down")
+
+    r = cv.ResumeParser(ner_refiner.NERRefiner(Broken())).parse_text(FLAT)
+    assert r["education"] and "_text" not in r
+    assert any("ner refinement failed" in w for w in r["metadata"]["warnings"])

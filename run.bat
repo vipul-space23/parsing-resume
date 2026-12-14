@@ -2,6 +2,7 @@
 rem Start the resume parser and open it in the browser.
 rem   run.bat               rules only
 rem   run.bat llm           with the local language model (first start downloads about 3 GB)
+rem   run.bat ner           with the NER model (oksomu/resume-ner, ~260 MB, no LLM)
 rem   run.bat docling       with the Docling fallback for scans and table resumes
 rem   run.bat llm docling   both
 setlocal
@@ -14,12 +15,19 @@ if not exist venv\Scripts\python.exe (
 venv\Scripts\python.exe -c "import fastapi, uvicorn, multipart" 2>nul || venv\Scripts\python.exe -m pip install -q -r requirements.txt || goto :fail
 
 set WANT_LLM=
+set WANT_NER=
 set WANT_DOCLING=
 for %%A in (%*) do (
   if /i "%%~A"=="llm" set WANT_LLM=1
+  if /i "%%~A"=="ner" set WANT_NER=1
   if /i "%%~A"=="docling" set WANT_DOCLING=1
 )
 
+if defined WANT_NER (
+  set CV_NER=on
+  venv\Scripts\python.exe -c "import onnxruntime, tokenizers, huggingface_hub" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-ner.txt || goto :fail
+  echo NER model enabled. The first start downloads about 260 MB.
+)
 if defined WANT_LLM (
   set CV_LLM_BACKEND=local
   venv\Scripts\python.exe -c "import torch, transformers" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-llm.txt || goto :fail
