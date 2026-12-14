@@ -37,15 +37,18 @@ git clone https://github.com/MenjliAymen/resume-parser.git
 cd resume-parser
 python -m venv venv
 venv\Scripts\python.exe -m pip install -r requirements.txt
-venv\Scripts\waitress-serve.exe --listen=127.0.0.1:8000 app:app
+venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
 Open http://localhost:8000 and drop a resume on the page. On Windows, `run.bat` does all of this
-(and `run.bat llm` also switches on the language model). On macOS or Linux use `venv/bin/...`.
+(`run.bat llm` also switches on the language model, `run.bat docling` installs the Docling
+fallback). On macOS or Linux use `venv/bin/...`.
 
 ## How it works
 
 1. **Extract** words with their font, size and position (pdfplumber, python-docx; Tesseract for scans).
+   If Docling is installed it is tried as well for scans, resumes built from ruled tables and
+   weak results, and the better of the two extractions is kept (see [Docling fallback](#docling-fallback)).
 2. **Lay out** the page: find column gutters, fold label sidebars back next to their content, read
    skill grids column by column.
 3. **Find sections** with a multilingual heading vocabulary, using the dominant header style to
@@ -80,9 +83,10 @@ automatic decisions about candidates.
 | File | Purpose |
 |---|---|
 | `cvparsing.py` | The parser. Usable as a library or from the command line. |
+| `docling_extractor.py` | Optional Docling extraction, used as a fallback for scans and table resumes. |
 | `llm_refiner.py` | Optional LLM refinement (local model or any OpenAI-compatible server). |
 | `cv_insights.py` | Statistics, completeness score and suggestions computed from a parsed resume. |
-| `app.py` | HTTP service: web interface, `/parse`, `/health`. |
+| `app.py` | HTTP service (FastAPI): web interface, `/parse`, `/health`, `/docs`. |
 | `ui/index.html` | The web interface (one self-contained file, no external assets). |
 | `samples/` | Example resumes (public templates) used by the tests and the preview. |
 | `run.bat` | Windows: start the service and open the browser. |
@@ -109,6 +113,7 @@ venv\Scripts\python.exe cvparsing.py folder_of_cvs -o out_dir   # batch
 venv\Scripts\python.exe cvparsing.py resume.pdf --stdout
 venv\Scripts\python.exe cvparsing.py resume.pdf --debug         # show lines and sections
 venv\Scripts\python.exe cvparsing.py resume.pdf --llm           # with LLM refinement
+venv\Scripts\python.exe cvparsing.py resume.pdf --extractor docling   # force Docling
 ```
 
 ## Library
@@ -124,19 +129,20 @@ data = parse_resume("resume.pdf", refiner=LLMRefiner(LocalBackend()))
 
 ## Web interface and HTTP service
 
-On Windows, double-click `run.bat` (add `llm` as an argument to switch the model on), or:
+On Windows, double-click `run.bat` (add `llm` and/or `docling` as arguments), or:
 
 ```
-venv\Scripts\waitress-serve.exe --listen=0.0.0.0:8000 app:app
+venv\Scripts\python.exe -m uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Then open http://localhost:8000.
+Then open http://localhost:8000. The service is built with FastAPI; interactive API
+documentation is at http://localhost:8000/docs.
 
 - `GET /` – web interface: drop one or more resumes, read the result as a profile page or as
   JSON, copy or download it
 - `GET /health` – status, parser version, active LLM
 - `POST /parse` – multipart form with field `file`; returns the JSON. Add `?llm=0` to skip the
-  LLM for one request.
+  LLM for one request, `?extractor=native|docling|auto` to choose the extraction.
 
 ```
 curl -F "file=@resume.pdf" http://localhost:8000/parse
@@ -159,6 +165,36 @@ parsing). Put it behind your own gateway or reverse proxy before exposing it to 
 | `CV_LLM_API_KEY` | – | Bearer token for the api backend, if it needs one |
 | `CV_LLM_DEVICE` | auto | `cuda` or `cpu` for the local backend |
 | `TESSERACT_CMD` | auto | Path to `tesseract` if it is not on `PATH` |
+| `CV_EXTRACTOR` | `auto` | `auto`, `native` or `docling` (see below) |
+| `CV_DOCLING_OCR` | `1` | `0` stops Docling from running OCR on scanned pages |
+| `CV_DOCLING_PRELOAD` | `0` | `1` loads the Docling models at start-up instead of on first use |
+
+## Docling fallback
+
+[Docling](https://github.com/docling-project/docling) runs a layout model, table-structure
+recognition and OCR. It is optional: `pip install -r requirements-docling.txt` (adds PyTorch and
+a few hundred MB of models, downloaded on first use; about 1–5 s per page on a CPU).
+
+The native extraction stays first because it keeps fonts and positions, which the rules rely on.
+With `CV_EXTRACTOR=auto` (the default) and Docling installed, a PDF or image is also read with
+Docling when:
+
+| Reason (`metadata.extraction.fallback_reason`) | When |
+|---|---|
+| `tables` | the PDF is built from ruled tables (cells with borders) |
+| `scanned` | the PDF has no text layer and was read with Tesseract |
+| `no_text_layer` | the PDF is a scan and Tesseract is not installed |
+| `little_text` | the native extraction found very little text |
+| `weak_result` | the native result has no experience and no education |
+
+Both results are scored (entries, dates, sections, name, contacts, skills) and the better one is
+kept; for `tables`, `scanned` and `little_text` Docling wins ties. `metadata.extraction` shows
+which one was used and both scores. Docling table rows are passed to the rules one row per line
+with the cells kept apart, the same way DOCX tables are read. DOCX files already have their
+tables read cell by cell, so they only go through Docling with `CV_EXTRACTOR=docling`.
+
+- `native` never uses Docling.
+- `docling` always uses it (and falls back to the native result if it fails).
 
 ## The LLM refinement
 
@@ -204,6 +240,10 @@ docker run -p 8000:8000 resume-parser
 # with the local model (CPU build of torch; mount a volume so the model is downloaded once)
 docker build --build-arg WITH_LLM=1 -t resume-parser-llm .
 docker run -p 8000:8000 -e CV_LLM_BACKEND=local -v cv_models:/models resume-parser-llm
+
+# with the Docling fallback
+docker build --build-arg WITH_DOCLING=1 -t resume-parser-docling .
+docker run -p 8000:8000 -v cv_models:/models resume-parser-docling
 ```
 
 ## Tests

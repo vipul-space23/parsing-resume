@@ -1,0 +1,3 @@
+# Optional Docling fallback (CV_EXTRACTOR=auto uses it when installed; see docling_extractor.py).
+# Pulls in torch; the layout / table models (a few hundred MB) download on first use.
+docling>=2.15

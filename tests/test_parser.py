@@ -274,39 +274,188 @@ def test_insights_survive_an_empty_resume():
     assert ins["score"]["value"] < 30 and ins["career"]["timeline"] == []
 
 
-# ----------------------------------------------------------------- HTTP service
+# ----------------------------------------------------------------- Docling fallback (no model needed)
+import docling_extractor as dx  # noqa: E402
+
+
+class _Label:
+    def __init__(self, value):
+        self.value = value
+
+
+class _Cell:
+    def __init__(self, text):
+        self.text = text
+
+
+class _Item:
+    def __init__(self, label, text="", rows=None):
+        self.label = _Label(label)
+        self.text = text
+        self.prov = []
+        if rows is not None:
+            self.data = type("D", (), {"grid": [[_Cell(c) for c in r] for r in rows]})()
+
+
+class _DDoc:
+    def __init__(self, items):
+        self.items, self.pages = items, {1: None}
+
+    def iterate_items(self):
+        return [(i, 0) for i in self.items]
+
+
+TABLE_DOC = _DDoc([
+    _Item("title", "Priya Sharma"),
+    _Item("text", "priya.sharma@example.com | +91 98765 43210"),
+    _Item("section_header", "Experience"),
+    _Item("table", rows=[["Period", "Company", "Role"],
+                         ["Jan 2021 - Present", "Infosys", "Senior Software Engineer"],
+                         ["Jun 2018 - Dec 2020", "Wipro", "Software Engineer"]]),
+    _Item("section_header", "Education"),
+    _Item("table", rows=[["2014 - 2018", "Pune University", "Bachelor of Engineering : Computer Science"]]),
+    _Item("section_header", "Skills"),
+    _Item("list_item", "• Python, FastAPI, SQL"),
+    _Item("page_footer", "1"),
+])
+
+
+def test_docling_text_keeps_table_rows_and_headings():
+    text = dx.docling_to_text(TABLE_DOC)
+    assert "# Experience" in text and "- Python, FastAPI, SQL" in text
+    assert "Jan 2021 - Present\tInfosys\tSenior Software Engineer" in text
+    lines = cv.lines_from_text(text)
+    row = next(l for l in lines if "Infosys" in l.text)
+    assert row.cells == ["Jan 2021 - Present", "Infosys", "Senior Software Engineer"]
+
+
+def test_docling_layout_table_is_read_by_column():
+    long = "Led the migration of the billing platform to event-driven services. " * 4
+    out = dx._table_text([["Skills", long], ["Python", "More text"]])
+    assert out == ["Skills", "Python", "", long, "More text", ""]
+
+
+def test_docling_document_parses_into_entries():
+    doc = cv.Document(cv.lines_from_text(dx.docling_to_text(TABLE_DOC)), [], False,
+                      {"backend": "docling"})
+    r = PARSER.parse_document(doc)
+    assert r["basic_info"]["name"] == "Priya Sharma"
+    assert len(r["experience"]) == 2 and r["education"]
+
+
+def _fake_docling(monkeypatch, ddoc):
+    def fake_extract(path, links=None):
+        return cv.Document(cv.lines_from_text(dx.docling_to_text(ddoc)), list(links or []), False,
+                           {"backend": "docling", "pages": 1, "columns_per_page": []})
+    monkeypatch.setattr(dx, "available", lambda: True)
+    monkeypatch.setattr(dx, "extract", fake_extract)
+
+
+def _a_sample():
+    path = ROOT / "samples" / "data-engineer-resume-example.pdf"
+    if not path.exists():
+        pytest.skip("sample not present")
+    return str(path)
+
+
+def test_auto_keeps_native_when_no_reason(monkeypatch):
+    _fake_docling(monkeypatch, TABLE_DOC)
+    monkeypatch.setattr(dx, "pdf_has_tables", lambda path, max_pages=4: False)
+    r = cv.ResumeParser(extractor="auto").parse(_a_sample())
+    assert r["metadata"]["extraction"]["used"] == "native"
+    assert r["metadata"]["extraction"]["fallback_reason"] is None
+    assert r["basic_info"]["name"] == "Alan Susa"
+
+
+def test_auto_compares_with_docling_on_tables(monkeypatch):
+    _fake_docling(monkeypatch, TABLE_DOC)
+    monkeypatch.setattr(dx, "pdf_has_tables", lambda path, max_pages=4: True)
+    r = cv.ResumeParser(extractor="auto").parse(_a_sample())
+    ext = r["metadata"]["extraction"]
+    assert ext["fallback_reason"] == "tables"
+    assert set(ext["scores"]) == {"native", "docling"}
+    # the real resume has more structure than the tiny fake Docling document
+    assert ext["used"] == "native" and r["basic_info"]["name"] == "Alan Susa"
+
+
+def test_forced_docling_and_native(monkeypatch):
+    _fake_docling(monkeypatch, TABLE_DOC)
+    r = cv.ResumeParser(extractor="docling").parse(_a_sample())
+    assert r["metadata"]["extraction"]["used"] == "docling"
+    assert r["basic_info"]["name"] == "Priya Sharma"
+    assert all("_raw" not in e for e in r["experience"] + r["education"])
+    r = cv.ResumeParser().parse(_a_sample(), extractor="native")
+    assert r["metadata"]["extraction"]["used"] == "native"
+
+
+def test_docling_failure_keeps_native(monkeypatch):
+    monkeypatch.setattr(dx, "available", lambda: True)
+    monkeypatch.setattr(dx, "pdf_has_tables", lambda path, max_pages=4: True)
+
+    def broken(path, links=None):
+        raise RuntimeError("models missing")
+    monkeypatch.setattr(dx, "extract", broken)
+    r = cv.ResumeParser(extractor="auto").parse(_a_sample())
+    assert r["metadata"]["extraction"]["used"] == "native"
+    assert "models missing" in r["metadata"]["extraction"]["docling_error"]
+
+
+def test_unknown_extractor_is_rejected():
+    with pytest.raises(ValueError):
+        PARSER.parse(_a_sample(), extractor="magic")
+
+
+# ----------------------------------------------------------------- HTTP service (FastAPI)
 @pytest.fixture(scope="module")
-def client(monkeypatch_module=None):
+def client():
     import os
+    from fastapi.testclient import TestClient
     os.environ["CV_LLM_BACKEND"] = "off"
     import app as service
-    return service.app.test_client()
+    with TestClient(service.app) as c:
+        yield c
 
 
 def test_web_interface_is_served(client):
     resp = client.get("/")
-    assert resp.status_code == 200 and b"Resume Parser" in resp.data
+    assert resp.status_code == 200 and b"Resume Parser" in resp.content
 
 
 def test_api_health(client):
-    body = client.get("/health").get_json()
+    body = client.get("/health").json()
     assert body["status"] == "ok" and body["llm"] is None
+    assert body["extractor"] in ("auto", "native", "docling") and "docling" in body
 
 
 def test_api_parse_text_upload(client):
-    resp = client.post("/parse", data={"file": (io.BytesIO(EN.encode("utf-8")), "cv.txt")},
-                       content_type="multipart/form-data")
+    resp = client.post("/parse", files={"file": ("cv.txt", io.BytesIO(EN.encode("utf-8")), "text/plain")})
     assert resp.status_code == 200
-    body = resp.get_json()
+    body = resp.json()
     assert body["basic_info"]["name"] == "John A. Smith"
     assert body["insights"]["score"]["checks"] and body["insights"]["career"]["positions"] == 2
+    assert body["metadata"]["extraction"]["used"] == "native"
+
+
+def test_api_parse_pdf_with_extractor_param(client):
+    with open(_a_sample(), "rb") as f:
+        resp = client.post("/parse?extractor=native", files={"file": ("cv.pdf", f, "application/pdf")})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["basic_info"]["name"] == "Alan Susa" and body["metadata"]["source"] == "cv.pdf"
 
 
 def test_api_rejects_bad_requests(client):
     assert client.post("/parse").status_code == 400
-    bad = client.post("/parse", data={"file": (io.BytesIO(b"x"), "cv.exe")},
-                      content_type="multipart/form-data")
+    bad = client.post("/parse", files={"file": ("cv.exe", io.BytesIO(b"x"))})
     assert bad.status_code == 415
-    empty = client.post("/parse", data={"file": (io.BytesIO(b"hi"), "cv.txt")},
-                        content_type="multipart/form-data")
+    empty = client.post("/parse", files={"file": ("cv.txt", io.BytesIO(b"hi"))})
     assert empty.status_code == 422
+    wrong = client.post("/parse?extractor=magic", files={"file": ("cv.txt", io.BytesIO(b"hi"))})
+    assert wrong.status_code == 400
+
+
+def test_api_rejects_large_upload(client, monkeypatch):
+    import app as service
+    monkeypatch.setattr(service, "MAX_BYTES", 10)
+    resp = client.post("/parse", files={"file": ("cv.txt", io.BytesIO(b"x" * 100))})
+    assert resp.status_code == 413

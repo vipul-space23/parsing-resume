@@ -1,0 +1,246 @@
+"""
+Optional Docling extraction, used as a fallback by cvparsing.ResumeParser
+=========================================================================
+
+The native extractors (pdfplumber, python-docx, Tesseract) keep fonts, sizes and
+positions, which the rules depend on, so they stay the first choice. Docling
+(https://github.com/docling-project/docling) runs a layout model, table-structure
+recognition and OCR. It reads some files better:
+
+* resumes laid out as ruled tables (cells, borders)
+* scanned PDFs and photos, especially when Tesseract is missing
+* files where the native extraction produced a result with no structure
+
+Docling's output is turned into the same ``Line`` / ``Document`` model as the
+other text formats: section headers become headings, list items become bullets
+and every table row becomes one line whose cells are separated by TAB.
+
+Configuration (environment variables, all optional)
+---------------------------------------------------
+CV_EXTRACTOR   auto | native | docling   (default: auto)
+               auto     native first, Docling when a fallback rule fires
+               native   never use Docling
+               docling  always use Docling (falls back to native if it fails)
+CV_DOCLING_OCR 1 | 0     let Docling OCR scanned pages (default: 1)
+
+Install with ``pip install -r requirements-docling.txt``. The first conversion
+downloads Docling's layout and table models (a few hundred MB).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+from pathlib import Path
+from typing import Any, List, Optional
+
+logger = logging.getLogger("cvparsing.docling")
+
+# file types the fallback is tried for; DOCX tables are already read cell by cell
+# by python-docx, so Docling adds nothing there unless it is forced
+FALLBACK_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
+# file types Docling can read when it is forced with CV_EXTRACTOR=docling
+DOCLING_EXTS = FALLBACK_EXTS | {".docx", ".pptx", ".html", ".htm", ".md"}
+
+_converter: Any = None
+_converter_error: Optional[str] = None
+_available: Optional[bool] = None
+_lock = threading.Lock()          # one conversion at a time: the models are shared
+
+
+def available() -> bool:
+    """True if the docling package is installed (the models load on first use)."""
+    global _available
+    if _available is None:
+        import importlib.util
+        _available = importlib.util.find_spec("docling") is not None
+    return _available
+
+
+def mode() -> str:
+    m = os.environ.get("CV_EXTRACTOR", "auto").strip().lower()
+    return m if m in ("auto", "native", "docling") else "auto"
+
+
+def _get_converter() -> Any:
+    global _converter, _converter_error
+    if _converter is not None:
+        return _converter
+    if _converter_error is not None:
+        raise RuntimeError(_converter_error)
+    try:
+        from docling.datamodel.base_models import InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+
+        opts = PdfPipelineOptions()
+        opts.do_ocr = os.environ.get("CV_DOCLING_OCR", "1") not in ("0", "false", "no")
+        opts.do_table_structure = True
+        _converter = DocumentConverter(
+            format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=opts)})
+        return _converter
+    except ImportError as exc:
+        _converter_error = ("Docling is not installed: pip install -r requirements-docling.txt "
+                            f"({exc})")
+        raise RuntimeError(_converter_error) from exc
+
+
+def warm_up() -> Optional[str]:
+    """Build the converter at start-up. Returns an error message, or None."""
+    try:
+        with _lock:
+            _get_converter()
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)
+
+
+# ---------------------------------------------------------------------------
+# When to fall back
+# ---------------------------------------------------------------------------
+def pdf_has_tables(path: str, max_pages: int = 4) -> bool:
+    """A PDF whose content sits in ruled tables (cells with borders).
+
+    pdfplumber's line-based table finder only fires on drawn grids, so the
+    borderless columns of ordinary templates (handled by the native layout code)
+    do not count. A table must have 2+ rows and 2+ columns and either cover a
+    real part of the page or be one of several tables.
+    """
+    try:
+        import pdfplumber
+    except ImportError:
+        return False
+    try:
+        with pdfplumber.open(path) as pdf:
+            found = 0
+            for page in pdf.pages[:max_pages]:
+                area = float(page.width * page.height) or 1.0
+                for t in page.find_tables():
+                    rows = t.extract() or []
+                    filled = [r for r in rows if sum(1 for c in r if c and c.strip()) >= 1]
+                    ncols = max((sum(1 for c in r if c and c.strip()) for r in rows), default=0)
+                    if len(filled) < 2 or ncols < 2:
+                        continue
+                    x0, top, x1, bottom = t.bbox
+                    if (x1 - x0) * (bottom - top) / area >= 0.12:
+                        return True
+                    found += 1
+            return found >= 3
+    except Exception as exc:  # noqa: BLE001 - detection is best effort
+        logger.debug("table detection failed for %s: %s", path, exc)
+        return False
+
+
+def fallback_reason(path: str, doc: Any) -> Optional[str]:
+    """Why the native extraction of ``path`` should be compared with Docling's, or None."""
+    ext = Path(path).suffix.lower()
+    if ext not in FALLBACK_EXTS:
+        return None
+    if doc.meta.get("backend") == "tesseract-ocr":
+        return "scanned"
+    if sum(len(l.text) for l in doc.lines) < 300:
+        return "little_text"
+    if ext == ".pdf" and pdf_has_tables(path):
+        return "tables"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Docling document -> text the line model understands
+# ---------------------------------------------------------------------------
+_PAGE_NO = re.compile(r"(?i)(?:page\s*)?\d{1,2}(?:\s*(?:/|of|sur|de)\s*\d{1,2})?")
+
+
+def _label(item: Any) -> str:
+    lab = getattr(item, "label", "")
+    return str(getattr(lab, "value", lab) or "").lower()
+
+
+def _one_line(s: str) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def _table_rows(item: Any) -> List[List[str]]:
+    grid = getattr(getattr(item, "data", None), "grid", None) or []
+    rows: List[List[str]] = []
+    for row in grid:
+        cells: List[str] = []
+        for cell in row:
+            t = _one_line(getattr(cell, "text", ""))
+            if t and (not cells or cells[-1] != t):      # a spanned cell repeats its text
+                cells.append(t)
+        if cells:
+            rows.append(cells)
+    return rows
+
+
+def _table_text(rows: List[List[str]]) -> List[str]:
+    """Rows -> text lines.
+
+    A narrow table with long cells is a page layout (sidebar | main column):
+    read it column by column. Anything else is data: one line per row, cells
+    separated by TAB, like DOCX tables.
+    """
+    ncols = max((len(r) for r in rows), default=0)
+    longest = max((len(c) for r in rows for c in r), default=0)
+    if ncols <= 3 and longest > 180:
+        out: List[str] = []
+        for ci in range(ncols):
+            for r in rows:
+                if ci < len(r):
+                    out.append(r[ci])
+            out.append("")
+        return out
+    return ["\t".join(r) for r in rows]
+
+
+def docling_to_text(ddoc: Any) -> str:
+    """Flatten a DoclingDocument into markdown-like text for cvparsing.lines_from_text."""
+    out: List[str] = []
+    for item, _level in ddoc.iterate_items():
+        label = _label(item)
+        page = 1
+        prov = getattr(item, "prov", None) or []
+        if prov:
+            page = getattr(prov[0], "page_no", 1) or 1
+        if label == "table":
+            rows = _table_rows(item)
+            if rows:
+                out.append("")
+                out.extend(_table_text(rows))
+                out.append("")
+            continue
+        text = _one_line(getattr(item, "text", ""))
+        if not text or label in ("page_footer", "picture", "formula"):
+            continue
+        if label == "page_header" and page > 1:
+            continue                                     # running header on later pages
+        if _PAGE_NO.fullmatch(text):
+            continue
+        if label == "section_header":
+            out.append("")
+            out.append("# " + text)
+        elif label == "list_item":
+            text = re.sub(r"^[•●▪‣⁃\-*·]\s*", "", text)
+            out.append("- " + text)
+        else:                                            # title, text, paragraph, caption ...
+            out.append(text)
+    return "\n".join(out)
+
+
+def extract(path: str, links: Optional[List[str]] = None) -> Any:
+    """Read ``path`` with Docling into a cvparsing.Document (no typography)."""
+    import cvparsing
+
+    with _lock:
+        res = _get_converter().convert(path)
+    ddoc = res.document
+    text = docling_to_text(ddoc)
+    try:
+        pages = len(ddoc.pages) or None
+    except Exception:  # noqa: BLE001
+        pages = None
+    return cvparsing.Document(cvparsing.lines_from_text(text), list(links or []), False,
+                              {"backend": "docling", "pages": pages, "columns_per_page": []})

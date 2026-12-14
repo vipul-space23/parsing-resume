@@ -1,25 +1,38 @@
 @echo off
 rem Start the resume parser and open it in the browser.
-rem   run.bat        rules only
-rem   run.bat llm    with the local language model (first start downloads about 3 GB)
+rem   run.bat               rules only
+rem   run.bat llm           with the local language model (first start downloads about 3 GB)
+rem   run.bat docling       with the Docling fallback for scans and table resumes
+rem   run.bat llm docling   both
 setlocal
 cd /d "%~dp0"
 
 if not exist venv\Scripts\python.exe (
   echo Creating the Python environment, this takes a minute...
   py -3 -m venv venv 2>nul || python -m venv venv || goto :fail
-  venv\Scripts\python.exe -m pip install -q -r requirements.txt || goto :fail
+)
+venv\Scripts\python.exe -c "import fastapi, uvicorn, multipart" 2>nul || venv\Scripts\python.exe -m pip install -q -r requirements.txt || goto :fail
+
+set WANT_LLM=
+set WANT_DOCLING=
+for %%A in (%*) do (
+  if /i "%%~A"=="llm" set WANT_LLM=1
+  if /i "%%~A"=="docling" set WANT_DOCLING=1
 )
 
-if /i "%~1"=="llm" (
+if defined WANT_LLM (
   set CV_LLM_BACKEND=local
   venv\Scripts\python.exe -c "import torch, transformers" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-llm.txt || goto :fail
-  echo Loading the language model, the page is ready when "Serving on" appears below.
+  echo Loading the language model, the page is ready when "Uvicorn running" appears below.
+)
+if defined WANT_DOCLING (
+  set CV_EXTRACTOR=auto
+  venv\Scripts\python.exe -c "import docling" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-docling.txt || goto :fail
 )
 
 if not defined PORT set PORT=8000
 start "" /min cmd /c "timeout /t 4 >nul & start http://localhost:%PORT%"
-venv\Scripts\waitress-serve.exe --listen=127.0.0.1:%PORT% app:app
+venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port %PORT%
 goto :eof
 
 :fail

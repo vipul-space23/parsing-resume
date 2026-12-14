@@ -8,6 +8,8 @@ Pipeline
 1. Extraction   PDF (pdfplumber, with fonts and positions), DOCX (python-docx,
                 with styles), TXT/MD/RTF/ODT/HTML (plain text).  Scanned PDFs
                 and images go through Tesseract when it is installed.
+                Optional Docling fallback (docling_extractor.py) for scans,
+                resumes built from ruled tables, and weak native results.
 2. Layout       Words are grouped into lines; page columns are found from the
                 vertical whitespace gutter and read column by column.  Label
                 sidebars (section names in a narrow left margin) are folded
@@ -3280,13 +3282,108 @@ class ResumeParser:
     llm_refiner.py) gets to correct individual fields after the rules have run.
     """
 
-    def __init__(self, refiner: Any = None) -> None:
+    def __init__(self, refiner: Any = None, extractor: Optional[str] = None) -> None:
         self.refiner = refiner
+        self.extractor = extractor           # auto | native | docling; None = CV_EXTRACTOR
 
-    def parse(self, filepath: str) -> Dict[str, Any]:
-        doc = extract_document(filepath)
-        doc.meta["source"] = os.path.basename(filepath)
-        return self.parse_document(doc)
+    def parse(self, filepath: str, extractor: Optional[str] = None) -> Dict[str, Any]:
+        """Parse a file. ``extractor`` overrides the instance / CV_EXTRACTOR setting.
+
+        auto: the native extraction is used, and Docling (if installed) is tried as
+        well when the file is a scan, has ruled tables, yields little text, or gives
+        a result with no experience and no education; the better result is kept.
+        """
+        import docling_extractor as dx
+        mode = (extractor or self.extractor or dx.mode()).strip().lower()
+        if mode not in ("auto", "native", "docling"):
+            raise ValueError(f"Unknown extractor {mode!r}: use auto, native or docling.")
+        source = os.path.basename(filepath)
+        ext = Path(filepath).suffix.lower()
+        info: Dict[str, Any] = {"mode": mode, "used": "native", "fallback_reason": None,
+                                "docling_available": dx.available(), "scores": {}}
+
+        def via_docling(links: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+            try:
+                ddoc = dx.extract(filepath, links)
+                ddoc.meta["source"] = source
+                return self.parse_document(ddoc, refine=False)
+            except Exception as exc:  # noqa: BLE001 - the native result stays usable
+                logger.warning("Docling extraction failed for %s: %s", source, exc)
+                info["docling_error"] = str(exc)
+                return None
+
+        if mode == "docling" and ext in dx.DOCLING_EXTS:
+            result = via_docling()
+            if result is not None:
+                info["used"] = "docling"
+                return self._finish(result, info)
+
+        try:
+            doc = extract_document(filepath)
+        except ValueError as exc:                    # a scan without Tesseract, or no text
+            if mode == "native" or ext not in dx.FALLBACK_EXTS or not info["docling_available"]:
+                raise
+            info["fallback_reason"] = "no_text_layer"
+            result = via_docling()
+            if result is None:
+                raise exc
+            info["used"] = "docling"
+            return self._finish(result, info)
+        doc.meta["source"] = source
+
+        reason = dx.fallback_reason(filepath, doc) \
+            if mode == "auto" and info["docling_available"] else None
+        try:
+            native = self.parse_document(doc, refine=False)
+        except ValueError:                           # no usable text in the native lines
+            if mode == "native" or not info["docling_available"] or ext not in dx.FALLBACK_EXTS:
+                raise
+            native, reason = None, "little_text"
+        if native is not None and reason is None and mode == "auto" and info["docling_available"] \
+                and ext in dx.FALLBACK_EXTS and not native["experience"] and not native["education"]:
+            reason = "weak_result"
+        info["fallback_reason"] = reason
+        if reason is None:
+            if native is None:
+                raise ValueError("No usable text found in the document")
+            return self._finish(native, info)
+
+        alt = via_docling(doc.links)
+        if alt is None:
+            if native is None:
+                raise ValueError("No usable text found in the document")
+            return self._finish(native, info)
+        if native is None:
+            info["used"] = "docling"
+            return self._finish(alt, info)
+        ns, ds = self._quality(native), self._quality(alt)
+        info["scores"] = {"native": ns, "docling": ds}
+        # tables / scans are what Docling is for: it wins ties there
+        prefer_docling = ds > ns or (ds == ns and reason in ("tables", "scanned", "little_text"))
+        if prefer_docling:
+            info["used"] = "docling"
+            return self._finish(alt, info)
+        return self._finish(native, info)
+
+    @staticmethod
+    def _quality(r: Dict[str, Any]) -> float:
+        """How much structure a result has, to choose between two extractions."""
+        info = r["basic_info"]
+        score = 3.0 * min(len(r["experience"]), 10) + 3.0 * min(len(r["education"]), 5)
+        score += sum(1.0 for e in r["experience"] if e.get("start_date"))
+        score += sum(1.0 for e in r["experience"] if e.get("title") and e.get("company"))
+        score += sum(1.0 for e in r["education"] if e.get("institution"))
+        score += 2.0 * len(r["metadata"]["sections_detected"])
+        score += 4.0 if info.get("name") else 0.0
+        score += 2.0 if info["contacts"].get("email") else 0.0
+        score += 1.0 if info["contacts"].get("phone") else 0.0
+        score += min(len(r["skills"].get("flat", [])), 20) / 4.0
+        score -= 2.0 * len(r["metadata"]["warnings"])
+        return round(score, 2)
+
+    def _finish(self, result: Dict[str, Any], info: Dict[str, Any]) -> Dict[str, Any]:
+        result["metadata"]["extraction"] = info
+        return self._refine(result)
 
     def parse_text(self, raw_text: str) -> Dict[str, Any]:
         """Parse resume text that was extracted elsewhere."""
@@ -3295,7 +3392,9 @@ class ResumeParser:
                                              "columns_per_page": []}))
 
     # ------------------------------------------------------------------
-    def parse_document(self, doc: Document) -> Dict[str, Any]:
+    def parse_document(self, doc: Document, refine: bool = True) -> Dict[str, Any]:
+        """Parse an extracted Document. With refine=False the LLM step and the clean-up
+        of internal fields are left to a later ``_refine`` call."""
         doc.lines = normalise_lines([l for l in doc.lines if re.search(r"\w", l.text)])
         if sum(len(l.text) for l in doc.lines) < 40:
             raise ValueError("No usable text found in the document")
@@ -3424,12 +3523,16 @@ class ResumeParser:
                 "llm": None,
             },
         }
+        return self._refine(result) if refine else result
+
+    def _refine(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """Run the optional LLM refiner, then drop the internal ``_raw`` fields."""
         if self.refiner is not None:
             try:
                 self.refiner.refine(result)
             except Exception as exc:  # noqa: BLE001 - the rule-based result stays valid
                 logger.warning("LLM refinement failed: %s", exc)
-                warnings.append(f"llm refinement failed: {exc}")
+                result["metadata"]["warnings"].append(f"llm refinement failed: {exc}")
         for key in ("experience", "education", "volunteer", "activities"):
             for entry in result[key]:
                 entry.pop("_raw", None)
@@ -3499,9 +3602,12 @@ class ResumeParser:
         return round(total / 12, 1)
 
 
-def parse_resume(filepath: str, refiner: Any = None) -> Dict[str, Any]:
-    """Parse a resume file (PDF, DOCX, TXT, MD, RTF, ODT, HTML) into a dict."""
-    return ResumeParser(refiner).parse(filepath)
+def parse_resume(filepath: str, refiner: Any = None, extractor: Optional[str] = None) -> Dict[str, Any]:
+    """Parse a resume file (PDF, DOCX, TXT, MD, RTF, ODT, HTML) into a dict.
+
+    extractor: auto (default, from CV_EXTRACTOR), native or docling.
+    """
+    return ResumeParser(refiner, extractor).parse(filepath)
 
 
 # ===========================================================================
@@ -3541,6 +3647,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--llm", action="store_true",
                     help="refine education / unclear job headers with a small LLM "
                          "(see llm_refiner.py; local model unless CV_LLM_BACKEND says otherwise)")
+    ap.add_argument("--extractor", choices=("auto", "native", "docling"), default=None,
+                    help="text extraction: native readers, Docling, or auto (native, with Docling "
+                         "as a fallback for scans, ruled tables and weak results; the default)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -3568,7 +3677,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         import llm_refiner
         os.environ.setdefault("CV_LLM_BACKEND", "local")
         refiner = llm_refiner.refiner_from_env()
-    parser, failed = ResumeParser(refiner), 0
+    parser, failed = ResumeParser(refiner, args.extractor), 0
     for f in files:
         try:
             if args.debug:
