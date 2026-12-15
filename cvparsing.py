@@ -3497,7 +3497,10 @@ class ResumeParser:
         if not education:
             warnings.append("no education found")
 
+        source = doc.meta.get("source")
         result = {
+            # who the resume belongs to: the file name without its extension by default
+            "user_id": doc.meta.get("user_id") or (Path(source).stem if source else None),
             "basic_info": {"name": name, "job_title": headline, "job_title_source": title_source,
                            "contacts": contacts, "location": location},
             "summary": summary or None,

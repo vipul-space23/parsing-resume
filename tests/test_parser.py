@@ -538,3 +538,40 @@ def test_ner_failure_keeps_rule_based_result():
     r = cv.ResumeParser(ner_refiner.NERRefiner(Broken())).parse_text(FLAT)
     assert r["education"] and "_text" not in r
     assert any("ner refinement failed" in w for w in r["metadata"]["warnings"])
+
+
+@pytest.mark.parametrize("text,raw", [
+    ("Nashville, TN =", "Nashville, TN"), ("Chicago, IL +", "Chicago, IL"),
+    ("South Georgia, GA »", "South Georgia, GA"),
+])
+def test_location_ignores_ocr_icon_symbols(text, raw):
+    assert cv.parse_location(text)["raw"] == raw
+
+
+def test_ocr_icon_symbol_does_not_become_company():
+    t = ("JOHN DOE\njohn@example.com\n\nEXPERIENCE\n"
+         "L3harris Technologies, Inc. - Linux System Administrator\nNashville, TN =\n"
+         "March 2018 to December 2020\n- Managed RHEL servers\n")
+    job = cv.ResumeParser().parse_text(t)["experience"][0]
+    assert (job["title"], job["company"], job["location"]) == (
+        "Linux System Administrator", "L3harris Technologies, Inc.", "Nashville, TN")
+
+
+def test_user_id_comes_from_file_name():
+    doc = cv.Document(cv.lines_from_text("JOHN DOE\njohn@example.com\n"), [], False,
+                      {"backend": "text", "pages": None, "columns_per_page": [],
+                       "source": "EMP-1042.pdf"})
+    assert cv.ResumeParser().parse_document(doc)["user_id"] == "EMP-1042"
+    assert cv.ResumeParser().parse_text("JOHN DOE\n")["user_id"] is None
+
+
+def test_ner_splits_undecided_header_and_rejects_place_as_company():
+    result = PARSER.parse_text(EN)
+    result["_text"] = ""
+    job = result["experience"][0]
+    job.update(title="Cook County Sheriff - Correctional Officer", company=None,
+               location="Chicago, IL",
+               _raw="Cook County Sheriff - Correctional Officer\nChicago, IL")
+    fake = FakeNER([("TITLE", "Correctional Officer", 0.98), ("COMPANY", "Chicago", 0.86)])
+    ner_refiner.NERRefiner(fake).refine(result)
+    assert (job["title"], job["company"]) == ("Correctional Officer", "Cook County Sheriff")

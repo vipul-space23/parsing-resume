@@ -244,18 +244,28 @@ class NERRefiner:
                 title, company = self._best(local, "TITLE"), self._best(local, "COMPANY")
                 if title and company and _fold(title) == _fold(company):
                     continue
+                # a place is not an employer ("Chicago" under the job header)
+                if company and (parse_location(company, allow_single=True)
+                                or (entry.get("location")
+                                    and _fold(company) in _fold(entry["location"]))):
+                    company = None
                 # the rules left "Cook County Sheriff - Correctional Officer" whole as the
-                # title: when the model calls one side a company, split there
+                # title: when the model calls one side the company or the title, split there
                 cur = entry.get("title") or ""
-                if company and cur and not entry.get("company"):
-                    pieces = [p for p in (x.strip(" ,|") for x in
-                                          re.split(r"\s+[-–—|]\s+|\s+at\s+|\s*,\s+(?=[A-Z])", cur)) if p]
-                    hit = [p for p in pieces if _fold(p) == _fold(company)]
-                    rest = [p for p in pieces if _fold(p) != _fold(company)]
-                    if len(pieces) >= 2 and hit and rest:
-                        entry["company"], entry["title"] = hit[0], " - ".join(rest)
-                        filled += [f"{key}[{i}].company", f"{key}[{i}].title (split)"]
-                        continue
+                if cur and not entry.get("company") and (company or title):
+                    pieces = [p for p in (x.strip(" ,|") for x in re.split(
+                        r"\s+[-–—|]\s+|\s+at\s+|\s*,\s+(?=[A-Z])", cur)) if p]
+                    if len(pieces) == 2:
+                        a, b = pieces
+                        split = None
+                        if company and _fold(company) in (_fold(a), _fold(b)):
+                            split = (b, a) if _fold(company) == _fold(a) else (a, b)
+                        elif title and _fold(title) in (_fold(a), _fold(b)):
+                            split = (a, b) if _fold(title) == _fold(a) else (b, a)
+                        if split:
+                            entry["title"], entry["company"] = split
+                            filled += [f"{key}[{i}].company", f"{key}[{i}].title (split)"]
+                            continue
                 if title and not entry.get("title") and _fold(title) != _fold(entry.get("company") or ""):
                     entry["title"] = title
                     filled.append(f"{key}[{i}].title")

@@ -154,6 +154,7 @@ def parse(
     llm: str = Query("1", description="0 skips the LLM refinement for this request"),
     ner: str = Query("1", description="0 skips the NER refinement for this request"),
     extractor: Optional[str] = Query(None, description="auto, native or docling"),
+    user_id: Optional[str] = Query(None, description="Stored as user_id; default: file name without extension"),
 ):
     if file is None or not file.filename:
         return _error(400, "Send the resume as multipart form field 'file'.")
@@ -187,6 +188,8 @@ def parse(
         except OSError:
             pass
     result["metadata"]["source"] = Path(file.filename).name
+    # the parser saw a temp file: take the id from the real upload name (or the query)
+    result["user_id"] = (user_id or "").strip() or Path(file.filename).stem
     result["insights"] = analyze(result)
     result["metadata"]["seconds"] = round(time.time() - started, 2)
     return result
