@@ -5,7 +5,8 @@ below, then `grep -n "def name" cvparsing.py` and read only ~60 lines around it 
 Line numbers drift; function names don't.
 
 ## Pipeline
-file → **extract** (§5/§6) → **lines** (§4) → **sections** (§8) → **entries** (§9) → **fields**
+file → **extract** (Docling first when installed: `ResumeParser.parse` + `docling_extractor.py`;
+native §5/§6 only if Docling fails or finds no entries; `CV_EXTRACTOR=native|auto|docling`) → **lines** (§4) → **sections** (§8) → **entries** (§9) → **fields**
 → `ResumeParser.parse_document` builds JSON → `_refine` runs refiners (**NER**, then optional LLM)
 → `cv_insights.analyze` (score, timeline) → `app.py` `/parse` → `ui/index.html`.
 Rules are in charge; NER only fills empty/undecided fields, never overwrites.
@@ -41,8 +42,11 @@ Sections in cvparsing.py are marked `# N. Title` (grep `^# [0-9]`): 1 text helpe
 - `app.py` – FastAPI: `_load_ner`, `_load_llm`, `/health`, `/parse?ner=0&llm=0`.
 - `ui/index.html` – single file; NER checkbox `#ner`, “About this result” block, `init()` reads `/health`.
 - `llm_refiner.py` – optional Qwen LLM refiner (off; user does NOT want LLM).
-- `cv_insights.py` – `analyze` → score/career/skills/bullets. `docling_extractor.py` – optional fallback.
+- `cv_insights.py` – `analyze` → score/career/skills/bullets. `docling_extractor.py` – primary extractor when installed (`mode`, `extract`, `pdf_links`, `docling_to_text`). Tests pin `CV_EXTRACTOR=native`.
 - `tests/test_parser.py` – NER tests at the end use `FakeNER` (no model download).
+- Evaluation loop: `automation_json_script/batch_parse.py` (parser → `runs/<date>_…/`),
+  `LLM_Eval/llm_generate.py` (Gemini reference → `LLM_Eval/llm_json/`),
+  `compare_ui/compare_app.py` (page :8200, ours vs LLM). **Read `compare_ui/HANDOFF.md` first.**
 
 ## Environment (Windows, PowerShell)
 - Project env is **`venv`** (not `.venv`). Always `venv\Scripts\python.exe ...`.

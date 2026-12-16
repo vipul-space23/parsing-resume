@@ -210,13 +210,15 @@ _SEASON_NUM = {"spring": 3, "printemps": 3, "summer": 6, "ete": 6, "fall": 9, "a
 _MON = "(?:" + "|".join(sorted({re.escape(n) for names in _MONTHS_RAW.values()
                                 for n in names.split()}, key=len, reverse=True)) + ")"
 _Y = r"(?:19[4-9]\d|20\d{2})"
-_MONTH_Y = (rf"(?:(?:\d{{1,2}}(?:st|nd|rd|th|er)?\s+)?{_MON}\.?,?\s*"
+_MONTH_Y = (rf"(?:(?:\d{{1,2}}(?:st|nd|rd|th|er)?\s+)?{_MON}\.?,?(?:\s*-\s*|\s*)"
             rf"(?:\d{{1,2}}(?:st|nd|rd|th)?,\s*)?(?:de\s+|del\s+)?'?{_Y})")
+# two-digit year after a month name: "Jun'19", "Jan '19", "Mar-19", "Oct-'23"
+_MONTH_YY = rf"(?:{_MON}\.?(?:\s*-?\s*'\s*|-)\d{{2}}(?![\d/.]))"
 _NUM_FULL = rf"(?:\d{{1,2}}[/.]\d{{1,2}}[/.]{_Y})"
 _NUM_MY = rf"(?:(?:0?[1-9]|1[0-2])[/.]{_Y})"
 _NUM_YM = rf"(?:{_Y}[/.](?:0[1-9]|1[0-2])(?!\d))"
 _SEASON = rf"(?:(?:spring|summer|fall|autumn|winter|printemps|été|ete|automne|hiver)\s+{_Y})"
-_SINGLE = rf"(?:{_MONTH_Y}|{_NUM_FULL}|{_NUM_MY}|{_NUM_YM}|{_SEASON}|{_Y})"
+_SINGLE = rf"(?:{_MONTH_Y}|{_MONTH_YY}|{_NUM_FULL}|{_NUM_MY}|{_NUM_YM}|{_SEASON}|{_Y})"
 _PRESENT = (r"(?:present|currently|current|now|ongoing|today|date|actuellement|actuel|"
             r"aujourd'?\s?hui|ce\s+jour|en\s+cours|pr[ée]sent|maintenant|heute|jetzt|"
             r"actualidad|actualmente|presente|actual|atual|oggi|attuale|in\s+corso)")
@@ -225,6 +227,10 @@ _SEP = (r"(?:\s*(?:-{1,2}|\u2192|>|/)\s*|\s+(?:to|till|until|through|thru|à|a|a
 _G0 = r"(?<![\w.$€£#])"
 _G1 = r"(?!\w)(?!\.\d)"
 _RANGE_RX = re.compile(rf"{_G0}(?P<a>{_SINGLE})(?:{_SEP})(?P<b>{_SINGLE}|{_PRESENT}){_G1}", re.I)
+# "2022-12 to 2023-09": year-month with a hyphen only as a range ("2011-12" alone is a
+# school year, handled by _SHORT_RX)
+_YM_H = r"(?:19[4-9]\d|20\d{2})-(?:0[1-9]|1[0-2])"
+_YM_RANGE_RX = re.compile(rf"{_G0}(?P<a>{_YM_H})(?:{_SEP})(?P<b>{_YM_H}|{_PRESENT}){_G1}", re.I)
 _MM_RX = re.compile(rf"{_G0}(?P<m1>{_MON})\.?(?:{_SEP})(?P<m2>{_MON})\.?,?\s*(?P<y>{_Y}){_G1}", re.I)
 _SHORT_RX = re.compile(rf"{_G0}(?P<y1>{_Y})\s*[-/]\s*(?P<y2>\d{{2}})(?![\d/.-]){_G1}")
 _SINCE_RX = re.compile(rf"(?<!\w)(?:since|from|depuis|desde|seit|dal|à\s+partir\s+de|starting)\s+"
@@ -271,6 +277,11 @@ def _parse_single(s: str) -> Optional[Tuple[int, int]]:
     f = fold(s)
     years = re.findall(r"(?:19|20)\d{2}", f)
     if not years:
+        m = re.fullmatch(r"\s*([a-z]+)\.?\s*-?\s*'?\s*(\d{2})\s*", f)     # "jun'19", "mar-19"
+        if m and m.group(1) in _MONTH_NUM:
+            yy = int(m.group(2))
+            year = 2000 + yy if yy <= _dt.date.today().year % 100 + 1 else 1900 + yy
+            return (year, _MONTH_NUM[m.group(1)])
         return None
     year = int(years[-1])
     m = re.search(r"(\d{1,2})[/.](\d{1,2})[/.](?:19|20)\d{2}", f)
@@ -280,7 +291,7 @@ def _parse_single(s: str) -> Optional[Tuple[int, int]]:
     m = re.fullmatch(r"\s*(\d{1,2})[/.](?:19|20)\d{2}\s*", f)
     if m:
         return (year, int(m.group(1)))
-    m = re.fullmatch(r"\s*(?:19|20)\d{2}[/.](\d{2})\s*", f)
+    m = re.fullmatch(r"\s*(?:19|20)\d{2}[/.-](\d{2})\s*", f)
     if m:
         return (year, int(m.group(1)))
     for tok in re.findall(r"[a-z]+", f):
@@ -298,7 +309,7 @@ def find_dates(text: str) -> List[DateSpan]:
     def free(a: int, b: int) -> bool:
         return all(b <= d.pos[0] or a >= d.pos[1] for d in out)
 
-    for m in _RANGE_RX.finditer(text):
+    for m in list(_YM_RANGE_RX.finditer(text)) + list(_RANGE_RX.finditer(text)):
         if not free(m.start(), m.end()):
             continue
         start = _parse_single(m.group("a"))
@@ -518,7 +529,8 @@ _SKILL_SCAN_RX = re.compile(
 _EXP_MOD = (r"(?:professional|work|working|relevant|related|industry|career|employment|job|"
             r"practical|additional|other|research|teaching|leadership|internship|clinical|"
             r"military|technical|selected|recent|previous|freelance|consulting|academic|"
-            r"international|field|engineering|development|management|corporate|key|my)")
+            r"international|field|engineering|development|management|corporate|key|my|"
+            r"organi[sz]ational|organi[sz]ation)")
 _SECTION_RX: List[Tuple[str, "re.Pattern[str]"]] = [(k, re.compile(p)) for k, p in [
     ("doc_title", r"resume|cv|curriculum\s+vitae|curriculum"),
     ("summary",
@@ -674,7 +686,8 @@ DEGREE_LONG_RX = re.compile(
     rf"|licenciatura|grado\s+en|m[aá]ster\s+en|maestr[ií]a|laurea(?:\s+(?:magistrale|triennale))?"
     rf")(?![A-Za-z])", re.I)
 DEGREE_ABBR_RX = re.compile(
-    r"(?<![A-Za-z.])(?:Ph\.?\s?D\.?|D\.?Phil\.?|M\.?B\.?A\.?|B\.?B\.?A\.?|M\.?Sc\.?|B\.?Sc\.?|"
+    r"(?<![A-Za-z.])(?:[FST]\.?\s?Y\.?\s?(?=[BM]))?"          # F.Y./S.Y./T.Y. (Indian year prefix)
+    r"(?:S\.S\.C\.?|H\.S\.C\.?|SSC|HSC|Ph\.?\s?D\.?|D\.?Phil\.?|M\.?B\.?A\.?|B\.?B\.?A\.?|M\.?Sc\.?|B\.?Sc\.?|"
     r"M\.?Eng\.?|B\.?Eng\.?|M\.?Tech\.?|B\.?Tech\.?|M\.?Phil\.?|M\.?Ed\.?|B\.?Ed\.?|Ed\.?D\.?|"
     r"LL\.?[BM]\.?|M\.?F\.?A\.?|B\.?F\.?A\.?|M\.?P\.?H\.?|M\.?P\.?A\.?|B\.?C\.?A\.?|M\.?C\.?A\.?|"
     r"B\.?Com\.?|M\.?Com\.?|B\.?Arch\.?|D\.?B\.?A\.?|BTS|DUT|DEUG|DEUST|DESS|HND|GED|"
@@ -695,7 +708,7 @@ _LEVEL_ABBR = {
     "master": _words("mba msc ms ma meng mtech mphil med llm mfa mph mpa mca mcom me dess"),
     "bachelor": _words("bba bsc bs ba beng btech bed llb bfa bca bcom barch be"),
     "associate": _words("aa as aas bts dut deug deust hnd"),
-    "high_school": _words("ged"),
+    "high_school": _words("ged ssc hsc"),
 }
 INSTITUTION_RX = re.compile(
     r"(?i)(?<![A-Za-z])(?:universit(?:y|é|e|ät|at|à|a)|universidad|universidade|college|coll[eè]ge|"
@@ -738,6 +751,7 @@ def _degree_level(phrase: str) -> str:
         if re.search(pat, f):
             return level
     abbr = re.sub(r"[^a-z]", "", f)
+    abbr = re.sub(r"^[fst]y(?=[bm])", "", abbr)            # "T.Y.B.B.A." -> bba
     return next((lv for lv, names in _LEVEL_ABBR.items() if abbr in names), "other")
 
 
@@ -2055,6 +2069,12 @@ def route_labelled_lines(sections: List[Section]) -> List[Section]:
     return out
 
 
+_SUBLABEL_RX = re.compile(r"(?:(?:key|major|main|primary|job|my)\s+)?(?:roles?\s+(?:and\s+)?)?"
+                          r"(?:responsibilit(?:y|ies)|duties|tasks)(?:\s+handled)?")
+_KV_COMPANY_RX = re.compile(r"\s*(?:company|organi[sz]ation|employer|firm)(?:'s)?(?:\s+name)?"
+                            r"\s*(?::|-\s)", re.I)
+
+
 def infer_other_roles(sections: List[Section]) -> None:
     """Give an unrecognised header a role from what its content looks like."""
     # "Education" directly followed by a bare "Certificate" / "Diploma" line: that line is
@@ -2063,6 +2083,21 @@ def infer_other_roles(sections: List[Section]) -> None:
         if (a.kind == "education" and not a.lines and b.kind == "certifications" and b.col == a.col
                 and re.fullmatch(r"certificates?|diplomas?|degrees?|dipl[oô]mes?", fold(b.title).strip())):
             a.lines, b.lines = b.lines, []
+    # "Key Responsibilities" / "Roles & Responsibilities" under a job is a label inside the
+    # entry, not a new section: give its lines back to the section above
+    host: Optional[Section] = None
+    for sec in sections:
+        if (host is not None and sec.kind == "other" and sec.col == host.col
+                and _SUBLABEL_RX.fullmatch(_norm_heading(sec.title))):
+            host.lines, sec.lines = host.lines + sec.lines, []
+            continue                          # the next "Key Responsibilities" joins the same job list
+        host = sec if sec.kind in ("experience", "projects", "volunteer") else None
+    # "Company Name : X / Period : ... / Designation : Y" blocks are jobs whatever the
+    # heading says ("Career Profile")
+    for sec in sections:
+        if sec.kind in ("summary", "other") and sum(
+                1 for l in sec.lines if _KV_COMPANY_RX.match(l.flat)) >= 2:
+            sec.kind = "experience"
     kinds = {s.kind for s in sections}
     for sec in sections:
         # "Highlights" is a profile paragraph on some resumes and a skill list on others
@@ -2354,6 +2389,16 @@ def normalise_lines(lines: List[Line]) -> List[Line]:
     return out
 
 
+_TECH_LABEL_RX = re.compile(r"(?i)^\s*(?:tech(?:nology|nologies|nical)?\s*stack|technologies(?:\s+used)?|"
+                            r"tools?(?:\s+(?:used|and\s+technologies))?|environment|skills\s+used|"
+                            r"tech|technology\s+used)\s*[:\-]\s*(\S.*)$")
+_ENTRY_LABEL_WORD = (r"(?:(?:key|major|main|primary|job|my|work|daily)\s+)?(?:roles?|responsibilit(?:y|ies)|"
+                     r"duties|tasks|achievements?|accomplishments?|kras?|key\s+result\s+areas|"
+                     r"profile|description|deliverables|highlights|contributions?)")
+_ENTRY_LABEL_RX = re.compile(rf"{_ENTRY_LABEL_WORD}(?:\s+(?:and\s+)?{_ENTRY_LABEL_WORD})*(?:\s+handled)?")
+_TOTAL_EXP_RX = re.compile(r"(?i)^\s*total\s+(?:work\s+|professional\s+)?experience\b")
+
+
 def parse_header_cells(header: List[Line], kind: str) -> Dict[str, Any]:
     """Pull dates, place, work mode and tech lists out of an entry header.
 
@@ -2396,6 +2441,14 @@ def parse_header_cells(header: List[Line], kind: str) -> Dict[str, Any]:
                         s = strip_seps(s[:m.start()])
                     if not s:
                         continue
+                if kind in ("experience", "project"):
+                    m = _TECH_LABEL_RX.match(s)
+                    if m:                       # "Tech Stack: React, Redux" is not the company
+                        res["tech"] += [strip_seps(x) for x in split_top_level(m.group(1))
+                                        if strip_seps(x)]
+                        continue
+                    if _ENTRY_LABEL_RX.fullmatch(_norm_heading(s)) or _TOTAL_EXP_RX.match(s):
+                        continue                # "Key Responsibilities", "Achievements / Tasks"
                 f = fold(s)
                 if REMOTE_RX.fullmatch(f):
                     res["remote"] = True
@@ -2479,7 +2532,112 @@ def _split_title_company(parts: List[str]) -> Tuple[List[str], Optional[int], Op
     return cands, None, None
 
 
+_KV_LINE_RX = re.compile(r"^\s*(?P<label>[A-Za-z][A-Za-z'/ ]{1,30}?)\s*(?::\s*-?|-\s*:?\s)\s*(?P<val>.*)$")
+_KV_FIELDS = [
+    ("company", re.compile(r"(?:name\s+of\s+(?:the\s+)?)?(?:company|organi[sz]ation|employer|firm)"
+                           r"(?:'s)?(?:\s+name)?", re.I)),
+    ("title", re.compile(r"designation|position(?:\s+held)?|role|job\s+title|title|post", re.I)),
+    ("period", re.compile(r"period|duration|tenure|dates?|working\s+(?:since|period)|from|"
+                          r"time\s+period|work\s+period|experience", re.I)),
+    ("location", re.compile(r"location|place|city|work\s+location", re.I)),
+]
+
+
+def _parse_kv_experience(sec_lines: List[Line]) -> Optional[List[Dict[str, Any]]]:
+    """Jobs written as labelled lines:
+        Company Name : Oxford Global Service
+        Period : November 2012 to February 2014
+        Designation : Office Administrator
+    A label seen again starts the next job. None when the section is not written this way."""
+    if sum(1 for l in sec_lines if _KV_COMPANY_RX.match(l.flat)) < 2:
+        return None
+    base = _base_pitch(sec_lines)
+    blocks: List[Tuple[Dict[str, str], List[Line]]] = []
+    fields: Dict[str, str] = {}
+    body: List[Line] = []
+    waiting: Optional[str] = None                  # "Company Name :" with the value below
+    for l in sec_lines:
+        text = l.flat.strip()
+        if waiting:
+            fields[waiting], waiting = text.strip(" :-."), None
+            continue
+        m = _KV_LINE_RX.match(text)
+        key = None
+        if m:
+            key = next((k for k, rx in _KV_FIELDS if rx.fullmatch(m.group("label").strip())), None)
+        if key is None:
+            if fields or body:
+                body.append(l)
+            continue
+        if key in fields or (key == "company" and "company" not in fields and body and fields):
+            blocks.append((fields, body))
+            fields, body = {}, []
+        val = m.group("val").strip(" :-.")
+        if val:
+            fields[key] = val
+        else:
+            waiting = key
+    if fields:
+        blocks.append((fields, body))
+    out = []
+    for fields, body in blocks:
+        dates = find_dates(fields.get("period", "")) or [d for l in body for d in l.dates][:1]
+        d = dates[0] if dates else None
+        body = [l for l in body if re.search(r"[A-Za-z]{2}", l.flat)]   # page numbers, "1 -"
+        out.append({
+            "title": smart_case(fields.get("title")), "company": smart_case(fields.get("company")),
+            "location": fields.get("location"),
+            **_date_out(d, point_is_start=True),
+            "duration_months": d.months() if d and d.is_range else None,
+            "employment_type": None, "technologies": [], "description": None,
+            "bullets": body_to_bullets(body, base),
+            "_raw": " | ".join(f"{k}: {v}" for k, v in fields.items())[:400],
+        })
+    return out if len(out) >= 2 else None
+
+
+_AS_RX = re.compile(r"^(?:(?:in|at|with|for)\s+)?(?P<left>.+?)\s+as\s+(?:an?\s+)?(?P<right>[^,;|]+?)\.?$",
+                    re.I)
+_AS_VERBS = {"worked", "working", "work", "served", "serving", "joined", "employed", "appointed",
+             "promoted", "hired", "intern", "interned", "currently", "presently"}
+
+
+def _split_as_title(title: str, company: Optional[str], location: Optional[str]
+                    ) -> Tuple[str, Optional[str], Optional[str], Optional[str]]:
+    """"HDFC Bank, Mumbai as Deputy Manager" / "in Tata AIG as Researcher": the role is
+    after "as". Returns (title, company, location, leftover description)."""
+    m = _AS_RX.match(title.strip())
+    if not m:
+        return title, company, location, None
+    left, right = m.group("left").strip(" ,-:"), m.group("right").strip(" ,-:")
+    if not right or (len(right.split()) > 4 and _title_score(right) == 0):
+        return title, company, location, None
+    if fold(left).split()[-1] in _AS_VERBS:              # "Worked as Sales Executive"
+        return right, company, location, None
+    why = None
+    if company is None:
+        parts = [p.strip() for p in left.split(",")]
+        if len(parts) > 1 and not location and len(parts[-1].split()) <= 3:
+            location = parts.pop()
+        company = ", ".join(parts)
+        words = company.split()
+        if len(words) > 5 and re.search(r"\s(?:of|at|for|in)\s", company):
+            why = company                               # "Study of X at Reliance Market"
+            company = re.split(r"\s(?:of|at|for|in)\s", company)[-1].strip()
+    elif len(left.split()) <= 3 and _org_score(left) == 0 and not location:
+        location = left                                 # company already known: left is the city
+    elif fold(left) not in fold(company):
+        return title, company, location, None
+    return right, company, location, why
+
+
 def parse_experience(sec_lines: List[Line], styled: bool, section_title: str = "") -> List[Dict[str, Any]]:
+    kv = _parse_kv_experience(sec_lines)
+    if kv:
+        if section_title:
+            for e in kv:
+                e["section"] = section_title
+        return kv
     entries = segment_entries(sec_lines, "experience", styled)
     base = _base_pitch(sec_lines)
     staged = []
@@ -2506,9 +2664,14 @@ def parse_experience(sec_lines: List[Line], styled: bool, section_title: str = "
         if not (title or company or bullets or info["date"]):
             continue
         d = info["date"]
+        location = _loc_out(info["location"], info["remote"])
+        if title:
+            title, company, location, why = _split_as_title(title, company, location)
+            if why:
+                extra.append(why)
         entry = {
             "title": smart_case(title), "company": smart_case(company),
-            "location": _loc_out(info["location"], info["remote"]),
+            "location": location,
             **_date_out(d, point_is_start=True),
             "duration_months": d.months() if d and d.is_range else None,
             "employment_type": info["employment"],
@@ -2742,7 +2905,112 @@ def _entry_raw(e: Entry) -> str:
     return "\n".join(l.flat for l in e.header + e.body if not l.marker)[:500]
 
 
+# column titles of an education table ("Standard | University/Board | Year | Percentage")
+_EDU_COLS = [
+    ("gpa", re.compile(r"(?i)^(?:percent\w*|marks?|grades?|c?gpa|cpi|results?|score|division|"
+                       r"class|aggregate)\b|^%$")),
+    ("year", re.compile(r"(?i)\b(?:years?|passing|passed|batch|duration|dates?|period)\b")),
+    ("inst", re.compile(r"(?i)\b(?:universit\w*|boards?|institut\w*|colleges?|schools?)\b")),
+    ("degree", re.compile(r"(?i)^(?:stand\w*|std\.?|qualifications?|degrees?|courses?|exam\w*|"
+                          r"educations?|programm?e?s?|certificates?|streams?|branch)\b")),
+]
+_BOARD_RX = re.compile(r"(?i)\b(?:board|vidyalaya|vidyapeeth|mahavidyalaya|cbse|icse)\b")
+
+
+_EDU_COL_FILLER = _words("of the name in and or no sr s obtained with")
+
+
+def _edu_col_type(cell: str) -> Optional[str]:
+    """Column kind of a header cell, or None. Every word must be a column-title word,
+    so a data cell ("Certificate in Python") is never taken for a header."""
+    words = re.findall(r"[A-Za-z%]+", cell)
+    if not words or len(words) > 5 or re.search(r"\d", cell):
+        return None
+    for w in words:
+        if w.lower() not in _EDU_COL_FILLER and not any(rx.search(w) for _, rx in _EDU_COLS):
+            return None
+    return next((kind for kind, rx in _EDU_COLS
+                 if any(rx.search(w) for w in words)), None)
+
+
+def _edu_table(sec_lines: List[Line]) -> Optional[Tuple[List[Dict[str, Any]], List[Line], List[Line]]]:
+    """An education section laid out as a table with a header row.
+
+    -> (entries, lines before the table, lines after it), or None when there is
+    no header row. Each data row is read column by column, so the header row
+    is never taken for a degree and the cells never land in the wrong field.
+    """
+    for hi, head in enumerate(sec_lines):
+        cells = head.cells
+        if len(cells) < 2:
+            continue
+        cols = [_edu_col_type(c) for c in cells]
+        known = [c for c in cols if c]
+        if len(known) < 2 or len(known) < len(cols) - 1 or len(set(known)) < len(known):
+            continue
+        out: List[Dict[str, Any]] = []
+        end = hi + 1
+        for l in sec_lines[hi + 1:]:
+            row = l.cells
+            if len(row) < 2:
+                break
+            end += 1
+            rec: Dict[str, Optional[str]] = {"gpa": None, "year": None, "inst": None, "degree": None}
+            extra: List[str] = []
+            positional = len(row) == len(cols)
+            for i, cell in enumerate(row):
+                kind = cols[i] if positional else None
+                if positional and kind is None and re.fullmatch(r"\d{1,2}\.?", cell):
+                    continue                           # a "Sr. No." column
+                if kind is None:                       # read by content
+                    if is_date_only(cell):
+                        kind = "year"
+                    elif re.search(r"\d\s*%|^\d{1,3}(?:[.,]\d+)?$|^[0-9]\.\d+\s*/", cell) \
+                            or re.search(r"(?i)\b(?:first|second|third|distinction)\b", cell):
+                        kind = "gpa"
+                    elif has_institution(cell) or _BOARD_RX.search(cell):
+                        kind = "inst"
+                    elif find_degree(cell):
+                        kind = "degree"
+                if kind and rec[kind] is None:
+                    rec[kind] = cell
+                else:
+                    extra.append(cell)
+            if not (rec["degree"] or rec["inst"]):
+                continue
+            deg = rec["degree"]
+            d = find_degree(deg) if deg else None
+            field_ = None
+            if deg and d:
+                deg, field_ = _degree_and_field(deg, d)
+            dates = find_dates(rec["year"] or "")
+            out.append({
+                "institution": smart_case(rec["inst"]) if rec["inst"] else None,
+                "degree": deg, "degree_level": d[2] if d else None,
+                "field_of_study": field_, "location": None,
+                **_date_out(dates[0] if dates else None),
+                "gpa": rec["gpa"], "details": extra,
+                "_raw": " | ".join(row),
+            })
+        if out:
+            return out, sec_lines[:hi], sec_lines[end:]
+    return None
+
+
 def parse_education(sec_lines: List[Line], styled: bool) -> List[Dict[str, Any]]:
+    table = _edu_table(sec_lines)
+    if table is not None:
+        rows, before, after = table
+        rest = [e for e in _parse_education_entries(before + after, styled)
+                if e["degree"] or (e["institution"] and has_institution(e["institution"]))
+                or e["end_date"]]
+        return rows + rest
+    return _parse_education_entries(sec_lines, styled)
+
+
+def _parse_education_entries(sec_lines: List[Line], styled: bool) -> List[Dict[str, Any]]:
+    if not sec_lines:
+        return []
     out = []
     flat_mode = not styled or _leader_starts(sec_lines, "education") is None
     for e in segment_entries(sec_lines, "education", styled):
@@ -3294,6 +3562,10 @@ class ResumeParser:
     def parse(self, filepath: str, extractor: Optional[str] = None) -> Dict[str, Any]:
         """Parse a file. ``extractor`` overrides the instance / CV_EXTRACTOR setting.
 
+        docling (default when Docling is installed): Docling extracts the file, the
+        rules parse its text, then the refiners (NER) run. The native extraction is
+        only used when Docling fails or finds no experience and no education.
+        native: pdfplumber / python-docx / Tesseract only.
         auto: the native extraction is used, and Docling (if installed) is tried as
         well when the file is a scan, has ruled tables, yields little text, or gives
         a result with no experience and no education; the better result is kept.
@@ -3318,15 +3590,33 @@ class ResumeParser:
                 return None
 
         if mode == "docling" and ext in dx.DOCLING_EXTS:
-            result = via_docling()
-            if result is not None:
+            # Docling is the primary extraction layer: Docling -> rules -> NER.
+            primary = via_docling(dx.pdf_links(filepath) if ext == ".pdf" else None)
+            if primary is not None:
                 info["used"] = "docling"
-                return self._finish(result, info)
+                if primary["experience"] or primary["education"]:
+                    return self._finish(primary, info)
+                # Docling gave no entries at all: compare with the native extraction
+                info["fallback_reason"] = "weak_docling"
+                try:
+                    ndoc = extract_document(filepath)
+                    ndoc.meta["source"] = source
+                    native = self.parse_document(ndoc, refine=False)
+                except Exception as exc:  # noqa: BLE001 - the Docling result stays usable
+                    info["native_error"] = str(exc)
+                    return self._finish(primary, info)
+                ns, ds = self._quality(native), self._quality(primary)
+                info["scores"] = {"native": ns, "docling": ds}
+                if ns > ds:
+                    info["used"] = "native"
+                    return self._finish(native, info)
+                return self._finish(primary, info)
+            info["fallback_reason"] = "docling_failed"
 
         try:
             doc = extract_document(filepath)
         except ValueError as exc:                    # a scan without Tesseract, or no text
-            if mode == "native" or ext not in dx.FALLBACK_EXTS or not info["docling_available"]:
+            if mode != "auto" or ext not in dx.FALLBACK_EXTS or not info["docling_available"]:
                 raise
             info["fallback_reason"] = "no_text_layer"
             result = via_docling()
@@ -3341,7 +3631,7 @@ class ResumeParser:
         try:
             native = self.parse_document(doc, refine=False)
         except ValueError:                           # no usable text in the native lines
-            if mode == "native" or not info["docling_available"] or ext not in dx.FALLBACK_EXTS:
+            if mode != "auto" or not info["docling_available"] or ext not in dx.FALLBACK_EXTS:
                 raise
             native, reason = None, "little_text"
         if native is not None and reason is None and mode == "auto" and info["docling_available"] \

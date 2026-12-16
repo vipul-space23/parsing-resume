@@ -1,9 +1,10 @@
 """
-Optional Docling extraction, used as a fallback by cvparsing.ResumeParser
-=========================================================================
+Docling extraction, the primary extraction layer of cvparsing.ResumeParser
+==========================================================================
 
-The native extractors (pdfplumber, python-docx, Tesseract) keep fonts, sizes and
-positions, which the rules depend on, so they stay the first choice. Docling
+When Docling is installed it extracts every file it can read (pipeline:
+Docling -> rules -> NER). The native extractors (pdfplumber, python-docx,
+Tesseract) are used only if Docling fails or finds no entries. Docling
 (https://github.com/docling-project/docling) runs a layout model, table-structure
 recognition and OCR. It reads some files better:
 
@@ -17,10 +18,10 @@ and every table row becomes one line whose cells are separated by TAB.
 
 Configuration (environment variables, all optional)
 ---------------------------------------------------
-CV_EXTRACTOR   auto | native | docling   (default: auto)
-               auto     native first, Docling when a fallback rule fires
+CV_EXTRACTOR   auto | native | docling   (default: docling if installed, else native)
+               docling  Docling first (native only if it fails or finds no entries)
                native   never use Docling
-               docling  always use Docling (falls back to native if it fails)
+               auto     native first, Docling when a fallback rule fires
 CV_DOCLING_OCR 1 | 0     let Docling OCR scanned pages (default: 1)
 
 Install with ``pip install -r requirements-docling.txt``. The first conversion
@@ -60,8 +61,23 @@ def available() -> bool:
 
 
 def mode() -> str:
-    m = os.environ.get("CV_EXTRACTOR", "auto").strip().lower()
-    return m if m in ("auto", "native", "docling") else "auto"
+    """CV_EXTRACTOR, or by default: docling when installed, else native."""
+    m = os.environ.get("CV_EXTRACTOR", "").strip().lower()
+    if m in ("auto", "native", "docling"):
+        return m
+    return "docling" if available() else "native"
+
+
+def pdf_links(path: str) -> List[str]:
+    """Hyperlinks (LinkedIn, GitHub ...) from a PDF; Docling's text does not keep them."""
+    try:
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+            return [h["uri"] for page in pdf.pages for h in (page.hyperlinks or [])
+                    if h.get("uri")]
+    except Exception as exc:  # noqa: BLE001 - links are best effort
+        logger.debug("link extraction failed for %s: %s", path, exc)
+        return []
 
 
 def _get_converter() -> Any:

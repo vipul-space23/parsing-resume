@@ -7,3 +7,21 @@ parsed_out/
 data/
 .env
 .idea/
+# batch run: real resumes and their parsed data stay local (public repo)
+batch/assets/*
+!batch/assets/.gitkeep
+batch/json_output/*
+!batch/json_output/.gitkeep
+resume_qa_checklist.xlsx
+automation_json_script/assets/
+automation_json_script/json_output/
+automation_json_script/runs/
+automation_json_script/old_runs/
+# LLM evaluation: results quote resume content; the key is in .env (ignored above)
+LLM_Eval/llm_evaluations.json
+LLM_Eval/evaluation_report*.xlsx
+LLM_Eval/*.tmp*
+LLM_Eval/llm_errors.txt
+LLM_Eval/cache/
+LLM_Eval/llm_json/
+Testing_OCR/evaluations.json

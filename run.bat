@@ -3,8 +3,8 @@ rem Start the resume parser and open it in the browser.
 rem   run.bat               rules only
 rem   run.bat llm           with the local language model (first start downloads about 3 GB)
 rem   run.bat ner           with the NER model (oksomu/resume-ner, ~260 MB, no LLM)
-rem   run.bat docling       with the Docling fallback for scans and table resumes
-rem   run.bat llm docling   both
+rem   run.bat docling       Docling as the primary extractor (Docling -> rules -> NER)
+rem   run.bat ner docling   Docling extraction + NER
 setlocal
 cd /d "%~dp0"
 
@@ -34,8 +34,10 @@ if defined WANT_LLM (
   echo Loading the language model, the page is ready when "Uvicorn running" appears below.
 )
 if defined WANT_DOCLING (
-  set CV_EXTRACTOR=auto
+  set CV_EXTRACTOR=docling
+  set CV_DOCLING_PRELOAD=1
   venv\Scripts\python.exe -c "import docling" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-docling.txt || goto :fail
+  echo Docling is the primary extractor. The first start downloads its layout/table models.
 )
 
 if not defined PORT set PORT=8000

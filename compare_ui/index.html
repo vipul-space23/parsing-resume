@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parser vs LLM</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1b1f24; --muted: #667085; --line: #e4e7ec;
+  --soft: #f2f4f7; --accent: #3b5bdb;
+  --match: #1f8f4e; --match-bg: #e7f6ee;
+  --partial: #b7791f; --partial-bg: #fdf3e1;
+  --wrong: #c92a2a; --wrong-bg: #fdeaea;
+  --missing: #c2255c; --missing-bg: #fceaf1;
+  --extra: #5f3dc4; --extra-bg: #efeafd;
+  --empty: #98a2b3; --empty-bg: #f2f4f7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1216; --panel: #171b21; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2a313b;
+    --soft: #1e242c; --accent: #7c9cff;
+    --match: #4cc38a; --match-bg: #15301f; --partial: #f0b44c; --partial-bg: #33280f;
+    --wrong: #ff6b6b; --wrong-bg: #3a1717; --missing: #f06595; --missing-bg: #3a1526;
+    --extra: #a68cff; --extra-bg: #251d40; --empty: #6b7684; --empty-bg: #1e242c;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1216; --panel: #171b21; --ink: #e6e9ee; --muted: #9aa4b2; --line: #2a313b;
+  --soft: #1e242c; --accent: #7c9cff;
+  --match: #4cc38a; --match-bg: #15301f; --partial: #f0b44c; --partial-bg: #33280f;
+  --wrong: #ff6b6b; --wrong-bg: #3a1717; --missing: #f06595; --missing-bg: #3a1526;
+  --extra: #a68cff; --extra-bg: #251d40; --empty: #6b7684; --empty-bg: #1e242c;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; }
+button, select, input { font: inherit; color: inherit; }
+
+/* top bar */
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 15px; margin: 0 8px 0 0; white-space: nowrap; }
+header h1 span { color: var(--muted); font-weight: 500; }
+.ctl { display: flex; align-items: center; gap: 6px; }
+.ctl label { color: var(--muted); font-size: 12px; }
+select { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; max-width: 46vw; }
+.btn { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+.btn:hover { border-color: var(--accent); }
+.btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.grow { flex: 1; }
+.hint { color: var(--muted); font-size: 12px; }
+
+/* split */
+main { flex: 1; display: grid; grid-template-columns: minmax(0, 46fr) minmax(0, 54fr); min-height: 0; }
+#left { border-right: 1px solid var(--line); background: var(--soft); min-height: 0; display: flex; flex-direction: column; }
+#left .bar { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+#left .bar a { color: var(--accent); }
+#pdf { flex: 1; width: 100%; border: 0; background: #fff; }
+#right { overflow: auto; padding: 16px; min-height: 0; }
+
+/* summary card */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 14px; }
+.top { display: flex; gap: 16px; align-items: center; padding: 14px 16px; flex-wrap: wrap; }
+.score { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 18px; flex: none;
+  background: conic-gradient(var(--sc) calc(var(--p) * 1%), var(--soft) 0); position: relative; }
+.score::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: var(--panel); }
+.score b { position: relative; }
+.who { flex: 1; min-width: 180px; }
+.who .n { font-size: 17px; font-weight: 650; }
+.who .m { color: var(--muted); font-size: 12px; word-break: break-all; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.s-match { color: var(--match); background: var(--match-bg); }
+.s-partial { color: var(--partial); background: var(--partial-bg); }
+.s-wrong { color: var(--wrong); background: var(--wrong-bg); }
+.s-missing { color: var(--missing); background: var(--missing-bg); }
+.s-extra { color: var(--extra); background: var(--extra-bg); }
+.s-empty { color: var(--empty); background: var(--empty-bg); }
+
+/* sections */
+.sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 11px 16px; font-weight: 650; }
+.sec > summary::-webkit-details-marker { display: none; }
+.sec > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+.sec[open] > summary::before { transform: rotate(90deg); }
+.sec > summary .cnt { margin-left: auto; display: flex; gap: 4px; }
+.body { padding: 0 16px 14px; }
+
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+tr:last-child td { border-bottom: 0; }
+td.f { color: var(--muted); width: 22%; }
+th.st, td.st { width: 92px; text-align: right; }
+td.v { width: 39%; }
+td.v .none { color: var(--empty); }
+td.v ul { margin: 0; padding-left: 16px; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+.clamp.open { -webkit-line-clamp: unset; }
+tr.r-wrong td:first-child, tr.r-missing td:first-child { box-shadow: inset 3px 0 0 var(--wrong); }
+tr.r-partial td:first-child, tr.r-extra td:first-child { box-shadow: inset 3px 0 0 var(--partial); }
+
+.entry { border: 1px solid var(--line); border-radius: 10px; margin-top: 10px; overflow: hidden; }
+.entry .eh { display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: var(--soft); font-weight: 600; }
+.entry .eh .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry .eh .tag { color: var(--muted); font-weight: 500; font-size: 12px; }
+.entry table { margin: 0; }
+.countrow { margin-bottom: 2px; }
+
+.skills h4 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.tag2 { border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+
+/* overview */
+.ov td.bar { width: 34%; }
+.meter { height: 8px; background: var(--soft); border-radius: 4px; overflow: hidden; display: flex; }
+.meter i { display: block; height: 100%; }
+.num { font-variant-numeric: tabular-nums; }
+.list a { color: inherit; text-decoration: none; }
+.list tr { cursor: pointer; }
+.list tr:hover td { background: var(--soft); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0 16px 12px; color: var(--muted); font-size: 12px; }
+.empty-state { padding: 40px; text-align: center; color: var(--muted); }
+
+.hide-ok tr.r-match, .hide-ok tr.r-empty, .hide-ok .entry.e-match, .hide-ok .sec.all-ok { display: none; }
+
+@media (max-width: 860px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+  #left { border-right: 0; border-bottom: 1px solid var(--line); }
+  #right { overflow: visible; padding: 12px 16px; }
+  body { height: auto; }
+  select { max-width: 100%; }
+  td.f { width: 26%; } th.st, td.st { width: 78px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Parser <span>vs</span> LLM</h1>
+  <div class="ctl"><label for="run">Parser run</label><select id="run"></select></div>
+  <div class="ctl">
+    <button class="btn" id="prev" title="Previous (←)">◀</button>
+    <select id="resume"></select>
+    <button class="btn" id="next" title="Next (→)">▶</button>
+  </div>
+  <span class="hint" id="counts"></span>
+  <button class="btn" id="reload" title="Reload the JSON files (new LLM / parser files)">↻ Reload</button>
+  <div class="grow"></div>
+  <button class="btn" id="probs" title="Show only fields that differ (P)">Only differences</button>
+  <button class="btn" id="ov" title="All resumes, per field (O)">Overview</button>
+  <button class="btn" id="theme" title="Light / dark">◐</button>
+</header>
+<main>
+  <section id="left">
+    <div class="bar"><span id="fname">—</span><a id="open" href="#" target="_blank" rel="noopener">Open in new tab</a></div>
+    <iframe id="pdf" title="Resume"></iframe>
+  </section>
+  <section id="right"><div class="empty-state">Loading…</div></section>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const STATUS = {
+  match: "match", partial: "partial", wrong: "wrong",
+  missing: "missing in ours", extra: "only in ours", empty: "both empty",
+};
+const HELP = {
+  match: "same value", partial: "close / part of it", wrong: "different value",
+  missing: "LLM found it, our parser did not", extra: "our parser has it, LLM did not — check the PDF",
+};
+const state = { run: null, items: [], idx: 0, probs: false, overview: false };
+
+try { const t = localStorage.getItem("cmp-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+try { state.probs = localStorage.getItem("cmp-probs") === "1"; } catch (e) {}
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function pill(st) { return `<span class="pill s-${st}" title="${esc(HELP[st] || "")}">${esc(STATUS[st] || st)}</span>`; }
+function val(v) {
+  if (Array.isArray(v)) {
+    if (!v.length) return `<span class="none">—</span>`;
+    if (v.length === 1) return esc(v[0]);
+    return `<ul>${v.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
+  }
+  if (v === "" || v == null) return `<span class="none">—</span>`;
+  const s = String(v);
+  return s.length > 160 ? `<div class="clamp">${esc(s)}</div>` : esc(s);
+}
+function rowsTable(rows) {
+  return `<table><thead><tr><th>Field</th><th>Our parser</th><th>LLM</th><th class="st">Status</th></tr></thead><tbody>${
+    rows.map((r) => `<tr class="r-${r.status}"><td class="f">${esc(r.label)}</td><td class="v">${val(r.ours)}</td><td class="v">${val(r.llm)}</td><td class="st">${pill(r.status)}</td></tr>`).join("")
+  }</tbody></table>`;
+}
+function counts(statuses) {
+  const c = {};
+  statuses.forEach((s) => { if (s !== "empty") c[s] = (c[s] || 0) + 1; });
+  return ["wrong", "missing", "partial", "extra", "match"].filter((k) => c[k])
+    .map((k) => `<span class="pill s-${k}" title="${esc(STATUS[k])}">${c[k]}</span>`).join("");
+}
+function scoreColor(p) { return p >= 80 ? "var(--match)" : p >= 55 ? "var(--partial)" : "var(--wrong)"; }
+
+function renderSection(sec) {
+  let inner = "", sts = [];
+  if (sec.kind === "fields") {
+    inner = rowsTable(sec.rows); sts = sec.rows.map((r) => r.status);
+  } else if (sec.kind === "skills") {
+    sts = [sec.status];
+    const grp = (title, list, cls) => list.length
+      ? `<h4><span class="pill s-${cls}">${list.length}</span>${title}</h4><div class="tags">${list.map((x) => `<span class="tag2 s-${cls}">${esc(x)}</span>`).join("")}</div>` : "";
+    inner = `<div class="skills"><div class="hint">Ours: ${sec.n_ours} skills · LLM: ${sec.n_llm} skills · status ${pill(sec.status)}</div>
+      ${grp("Found by both", sec.matched, "match")}
+      ${grp("LLM found, our parser missed", sec.missing, "missing")}
+      ${grp("Only in our parser", sec.extra, "extra")}</div>`;
+  } else {
+    sts = [sec.count.status, ...sec.entries.map((e) => e.status)];
+    inner = `<div class="countrow">${rowsTable([sec.count])}</div>` + sec.entries.map((e, i) => `
+      <div class="entry e-${e.status}"><div class="eh"><span class="tag">${i + 1}</span><span class="t">${esc(e.head)}</span>${pill(e.status)}</div>
+      ${rowsTable(e.rows)}</div>`).join("");
+    if (!sec.entries.length) inner += `<div class="hint">Neither found any.</div>`;
+  }
+  const allOk = sts.every((s) => s === "match" || s === "empty");
+  const open = !allOk || !state.probs;
+  return `<details class="card sec${allOk ? " all-ok" : ""}" ${open ? "open" : ""}><summary>${esc(sec.title)}<span class="cnt">${counts(sts)}</span></summary><div class="body">${inner}</div></details>`;
+}
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+function q() { return state.run ? `?run=${encodeURIComponent(state.run)}` : ""; }
+
+async function loadList() {
+  const d = await getJSON("/api/list" + q());
+  state.run = d.run; state.items = d.items;
+  $("#counts").textContent = `${d.items.length} compared · LLM ${d.n_llm} · parser ${d.n_ours}`;
+  $("#run").innerHTML = d.runs.map((r) => `<option ${r === d.run ? "selected" : ""}>${esc(r)}</option>`).join("");
+  $("#resume").innerHTML = d.items.map((it, i) => `<option value="${i}">${it.score}% · ${esc(it.name || it.uid)}</option>`).join("");
+  if (!d.items.length) {
+    $("#right").innerHTML = `<div class="empty-state">No resume has both a parser JSON (in ${esc(d.run)}) and an LLM JSON (in ${esc(d.llm_dir)}).</div>`;
+    return;
+  }
+  const want = new URLSearchParams(location.hash.slice(1)).get("uid");
+  const i = d.items.findIndex((it) => it.uid === want);
+  state.idx = i >= 0 ? i : Math.min(state.idx, d.items.length - 1);
+  state.overview ? showOverview() : show(state.idx);
+}
+
+async function show(i) {
+  state.overview = false; $("#ov").classList.remove("on");
+  state.idx = (i + state.items.length) % state.items.length;
+  const it = state.items[state.idx];
+  $("#resume").value = String(state.idx);
+  history.replaceState(null, "", `#uid=${it.uid}`);
+  const fileUrl = `/api/file/${encodeURIComponent(it.uid)}`;
+  if ($("#pdf").dataset.uid !== it.uid) { $("#pdf").src = fileUrl; $("#pdf").dataset.uid = it.uid; }
+  $("#open").href = fileUrl;
+  $("#right").innerHTML = `<div class="empty-state">Comparing…</div>`;
+  let d;
+  try { d = await getJSON(`/api/item/${encodeURIComponent(it.uid)}${q()}`); }
+  catch (e) { $("#right").innerHTML = `<div class="empty-state">${esc(e.message)}</div>`; return; }
+  $("#fname").textContent = d.file || it.uid;
+  const t = d.tally;
+  $("#right").innerHTML = `
+    <div class="card"><div class="top">
+      <div class="score" style="--p:${d.score};--sc:${scoreColor(d.score)}"><b>${d.score}%</b></div>
+      <div class="who"><div class="n">${esc(d.name || "(no name)")}</div>
+        <div class="m">${esc(d.uid)} · extraction: ${esc(d.extraction || "?")} · LLM: ${esc(d.llm_model || "?")}</div></div>
+      <div class="chips">${["match", "partial", "wrong", "missing", "extra"].map((k) => `<span class="pill s-${k}" title="${esc(HELP[k])}">${t[k] || 0} ${esc(STATUS[k])}</span>`).join("")}</div>
+    </div></div>
+    <div class="${state.probs ? "hide-ok" : ""}" id="secs">${d.sections.map(renderSection).join("")}</div>`;
+  document.querySelectorAll(".clamp").forEach((el) => el.addEventListener("click", () => el.classList.toggle("open")));
+}
+
+async function showOverview() {
+  state.overview = true; $("#ov").classList.add("on");
+  $("#right").innerHTML = `<div class="empty-state">Comparing all resumes…</div>`;
+  const d = await getJSON("/api/overview" + q());
+  const seg = (r, k) => r[k] ? `<i style="width:${100 * r[k] / r.n}%;background:var(--${k})" title="${r[k]} ${STATUS[k]}"></i>` : "";
+  const sorted = state.items.map((it, i) => ({ ...it, i })).sort((a, b) => a.score - b.score);
+  $("#right").innerHTML = `
+    <div class="card"><div class="top">
+      <div class="score" style="--p:${d.avg_score};--sc:${scoreColor(d.avg_score)}"><b>${d.avg_score}%</b></div>
+      <div class="who"><div class="n">All ${d.resumes} resumes</div><div class="m">run ${esc(d.run)} · average agreement with the LLM</div></div>
+    </div>
+    <div class="legend">${["match", "partial", "wrong", "missing", "extra"].map((k) => `<span><span class="pill s-${k}">${esc(STATUS[k])}</span> ${esc(HELP[k])}</span>`).join("")}</div></div>
+    <details class="card sec" open><summary>Per field (worst first)</summary><div class="body">
+      <table class="ov"><thead><tr><th>Field</th><th class="num">Agree</th><th>Breakdown</th><th class="num">Wrong / missing</th></tr></thead><tbody>
+      ${d.fields.slice().sort((a, b) => a.accuracy - b.accuracy).map((r) => `<tr><td>${esc(r.field)}</td>
+        <td class="num"><b style="color:${scoreColor(r.accuracy)}">${r.accuracy}%</b> <span class="hint">of ${r.n}</span></td>
+        <td class="bar"><div class="meter">${["match", "partial", "extra", "wrong", "missing"].map((k) => seg(r, k)).join("")}</div></td>
+        <td class="num">${r.wrong} / ${r.missing}</td></tr>`).join("")}
+      </tbody></table></div></details>
+    <details class="card sec" open><summary>Resumes (worst first) — click to open</summary><div class="body">
+      <table class="list"><tbody>${sorted.map((it) => `<tr data-i="${it.i}"><td><b style="color:${scoreColor(it.score)}">${it.score}%</b></td><td>${esc(it.name || it.uid)}</td><td>${counts(Object.entries(it.tally || {}).flatMap(([k, v]) => Array(v).fill(k)))}</td></tr>`).join("")}</tbody></table>
+    </div></details>`;
+  document.querySelectorAll(".list tr").forEach((tr) => tr.addEventListener("click", () => show(+tr.dataset.i)));
+}
+
+$("#reload").onclick = () => loadList().catch((e) => { $("#right").innerHTML = `<div class="empty-state">${esc(e.message)}</div>`; });
+$("#prev").onclick = () => show(state.idx - 1);
+$("#next").onclick = () => show(state.idx + 1);
+$("#resume").onchange = (e) => show(+e.target.value);
+$("#run").onchange = (e) => { state.run = e.target.value; loadList(); };
+$("#ov").onclick = () => (state.overview ? show(state.idx) : showOverview());
+function setProbs(on) {
+  state.probs = on; $("#probs").classList.toggle("on", on);
+  try { localStorage.setItem("cmp-probs", on ? "1" : "0"); } catch (e) {}
+  const s = $("#secs"); if (s) s.classList.toggle("hide-ok", on);
+}
+$("#probs").onclick = () => setProbs(!state.probs);
+$("#theme").onclick = () => {
+  const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const nxt = cur === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = nxt;
+  try { localStorage.setItem("cmp-theme", nxt); } catch (e) {}
+};
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowLeft") show(state.idx - 1);
+  else if (e.key === "ArrowRight") show(state.idx + 1);
+  else if (e.key === "p" || e.key === "P") setProbs(!state.probs);
+  else if (e.key === "o" || e.key === "O") $("#ov").click();
+});
+setProbs(state.probs);
+loadList().catch((e) => { $("#right").innerHTML = `<div class="empty-state">${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>

@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume parser – human feedback</title>
+<style>
+  :root {
+    --bg: #f3f4f7; --panel: #fff; --line: #e2e5ea; --text: #1d2330; --muted: #6b7280;
+    --accent: #2563eb; --ok: #15803d; --ok-bg: #dcfce7; --bad: #b91c1c; --bad-bg: #fee2e2;
+    --mid: #a16207; --mid-bg: #fef3c7; --grey-bg: #eef0f3; --box: #f8f9fb;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; color: var(--text);
+         background: var(--bg); display: flex; flex-direction: column; }
+  button, select, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  .progress { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .bar { width: 140px; height: 6px; background: var(--grey-bg); border-radius: 3px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); width: 0; }
+  #pick { max-width: 340px; padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  .btn { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; text-decoration: none; }
+  .btn:hover { background: var(--grey-bg); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .spacer { flex: 1; }
+  label.chk { display: flex; gap: 5px; align-items: center; color: var(--muted); font-size: 13px; }
+
+  /* columns: resume | checker | (json, optional) */
+  main { flex: 1; display: grid; grid-template-columns: 44fr 56fr; min-height: 0; }
+  main.withjson { grid-template-columns: 34fr 40fr 26fr; }
+  .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); }
+  .pane + .pane { border-left: 1px solid var(--line); }
+  #jsonPane { display: none; }
+  main.withjson #jsonPane { display: flex; }
+  .pane-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+               font-size: 13px; color: var(--muted); min-height: 43px; }
+  .pane-head b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  #viewer { flex: 1; min-height: 0; overflow: auto; background: #525659; }
+  #viewer iframe { width: 100%; height: 100%; border: 0; display: block; }
+  #viewer img { max-width: 100%; display: block; margin: 0 auto; background: #fff; }
+  #viewer .docx-wrapper { background: #525659; padding: 12px; }
+  #viewer .docx-wrapper > section.docx { margin: 0 auto 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .empty { color: #eee; padding: 30px; text-align: center; line-height: 1.8; }
+  .empty a { color: #93c5fd; }
+
+  #jsonView { flex: 1; overflow: auto; margin: 0; padding: 12px 14px; background: #1e1e1e; color: #d4d4d4;
+              white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+  #jsonView .k { color: #9cdcfe; } #jsonView .s { color: #ce9178; } #jsonView .n { color: #b5cea8; }
+  #jsonView .b { color: #569cd6; }
+
+  /* checker (FlowCV-like editor cards) */
+  #checker { flex: 1; overflow: auto; padding: 12px 14px 20px; background: var(--bg); }
+  .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; }
+  .sec.bad { border-color: #f5b5b5; }
+  .sec-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex-wrap: wrap; }
+  .sec-head h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .cnt { background: var(--grey-bg); border-radius: 9px; padding: 0 8px; font-size: 12px; color: var(--text); }
+  .sec-body { padding: 0 14px 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .fld { min-width: 0; }
+  .fld.full { grid-column: 1 / -1; }
+  .fld label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .box { background: var(--box); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-height: 34px;
+         overflow-wrap: anywhere; white-space: pre-wrap; }
+  .box.none { color: #b0b6c0; font-style: italic; }
+  .box ul { margin: 0; padding-left: 18px; white-space: normal; }
+  .box li { margin: 2px 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { background: var(--grey-bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 9px; font-size: 12.5px; }
+  .nothing { color: var(--muted); font-style: italic; font-size: 13px; }
+
+  .rv { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-left: auto; font-size: 12px; color: var(--muted); }
+  .rv.inline { margin: 4px 0 0; }
+  .yn { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-left: 4px; }
+  .yn button { border: 0; background: #fff; padding: 2px 10px; font-size: 12px; }
+  .yn button + button { border-left: 1px solid var(--line); }
+  .yn button.on[data-v=yes] { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+  .yn button.on[data-v=no] { background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+  .yn.present button.on[data-v=no] { background: var(--grey-bg); color: var(--text); }
+  .note-btn { border: 0; background: none; color: var(--accent); font-size: 12px; padding: 0; }
+  .edit { width: 100%; padding: 7px 10px; border: 1px solid #93c5fd; border-radius: 7px; background: #fff; font: inherit; resize: vertical; }
+  .edit.changed { border-color: var(--ok); background: #f3fbf5; }
+  .edit[readonly] { background: #f3fbf5; }
+  .fixed { background: var(--ok-bg); color: var(--ok); border-radius: 6px; padding: 0 6px; font-size: 11px; }
+  .entry.added { border: 1px dashed var(--accent); background: #f7faff; }
+  .correct { width: 100%; margin-top: 6px; padding: 6px 9px; border: 1px solid var(--ok); border-radius: 6px; font: inherit;
+             background: #f3fbf5; resize: vertical; }
+  .note { width: 100%; margin-top: 6px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+
+  .prow { padding: 8px 0; border-top: 1px solid var(--line); }
+  .prow:first-child { border-top: 0; }
+  .prow.bad .box { border-color: #f5b5b5; background: #fff7f7; }
+
+  .entry { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+  .entry.ok { border-left: 4px solid var(--ok); }
+  .entry.no { border-left: 4px solid var(--bad); background: #fffafa; }
+  .entry-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .entry-head .t { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ent { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: none; }
+  .ent button { border: 0; background: #fff; padding: 2px 10px; font-size: 13px; }
+  .ent button + button { border-left: 1px solid var(--line); }
+  .ent button.on[data-v=yes] { background: var(--ok-bg); color: var(--ok); }
+  .ent button.on[data-v=no] { background: var(--bad-bg); color: var(--bad); }
+
+  footer { display: flex; gap: 8px; align-items: center; padding: 9px 14px; border-top: 1px solid var(--line);
+           background: var(--panel); flex-wrap: wrap; }
+  #comment { flex: 1; min-width: 200px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  #reviewer { width: 150px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+  #status { font-size: 13px; color: var(--muted); min-width: 140px; }
+  .pill { padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .pill.pass { background: var(--ok-bg); color: var(--ok); }
+  .pill.fail { background: var(--bad-bg); color: var(--bad); }
+  .pill.incomplete { background: var(--mid-bg); color: var(--mid); }
+
+  dialog { border: 1px solid var(--line); border-radius: 10px; padding: 18px; max-width: 700px; width: 92vw; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  dialog th, dialog td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+  dialog th:first-child, dialog td:first-child { text-align: left; }
+  dialog th { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Resume parser – human feedback</h1>
+  <div class="progress"><div class="bar"><i id="bar"></i></div><span id="prog">–</span></div>
+  <div class="spacer"></div>
+  <label class="chk"><input type="checkbox" id="onlyTodo"> only not reviewed</label>
+  <select id="pick" title="Choose a resume"></select>
+  <button class="btn" id="prev" title="Alt+←">◀ Prev</button>
+  <button class="btn" id="next" title="Alt+→">Next ▶</button>
+  <button class="btn" id="statsBtn">Stats</button>
+  <a class="btn" href="/api/export.csv" title="All evaluations as CSV, for Excel">Export CSV</a>
+</header>
+
+<main>
+  <section class="pane">
+    <div class="pane-head">Resume: <b id="fileName">–</b></div>
+    <div id="viewer"><div class="empty">Loading…</div></div>
+  </section>
+
+  <section class="pane">
+    <div class="pane-head">Checker · <span id="savedPill"></span><div class="spacer"></div>
+      <button class="btn" id="jsonBtn" title="Open the raw JSON as a third column">Show JSON</button>
+      <button class="btn" id="prefill" title="Everything parsed = present + correct; nothing parsed = not present + correct. Then change only the wrong ones.">All correct</button>
+      <button class="btn" id="clear">Clear</button>
+    </div>
+    <div id="checker"></div>
+  </section>
+
+  <section class="pane" id="jsonPane">
+    <div class="pane-head">JSON<div class="spacer"></div>
+      <button class="btn" id="copyJson">Copy</button>
+      <button class="btn" id="hideJson" title="Close the JSON column">Hide ✕</button></div>
+    <pre id="jsonView"></pre>
+  </section>
+</main>
+
+<footer>
+  <input id="reviewer" placeholder="Reviewer name">
+  <input id="comment" placeholder="Comment for this resume (optional)">
+  <span id="status"></span>
+  <button class="btn" id="save" title="Ctrl+S">Save</button>
+  <button class="btn primary" id="saveNext" title="Ctrl+Enter">Save &amp; Next ▶</button>
+</footer>
+
+<dialog id="stats">
+  <h3 style="margin-top:0">Evaluation stats</h3>
+  <div id="statsBody">Loading…</div>
+  <div style="text-align:right;margin-top:12px"><button class="btn" onclick="stats.close()">Close</button></div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/docx-preview@0.3.5/dist/docx-preview.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const ENTRY_SECTIONS = ["experience", "education", "projects", "certifications"];
+let FIELDS = [], ITEMS = [], cur = null, item = null, parsed = null;
+let marks = {}, entryMarks = {}, fixes = {}, added = {}, dirty = false, rawJson = "";
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error((await r.text()) || r.status);
+  return r.json();
+}
+function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML.replace(/"/g, "&quot;"); }
+const isEmpty = v => v == null || v === "" || v === false || (Array.isArray(v) && !v.length)
+  || (typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isEmpty));
+const pretty = k => k.replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
+const str = x => typeof x === "object" && x ? (x.url || x.name || x.language || JSON.stringify(x)) : String(x);
+
+// ------------------------------------------------------------------ list / navigation
+async function loadList(keep) {
+  const d = await api("/api/list");
+  FIELDS = d.fields; ITEMS = d.items;
+  if (!$("#reviewer").value) $("#reviewer").value = localStorage.reviewer || d.reviewer || "";
+  const done = ITEMS.filter(i => i.reviewed).length;
+  $("#prog").textContent = `${done} / ${ITEMS.length} reviewed`;
+  $("#bar").style.width = ITEMS.length ? (100 * done / ITEMS.length) + "%" : 0;
+  const pick = $("#pick"); pick.innerHTML = "";
+  visible().forEach(i => {
+    const o = document.createElement("option");
+    o.value = i.user_id;
+    o.textContent = (i.reviewed ? (i.result === "pass" ? "✔ " : i.result === "fail" ? "✖ " : "◐ ") : "○ ") + i.user_id;
+    pick.appendChild(o);
+  });
+  if (keep && cur) pick.value = cur;
+}
+function visible() { return $("#onlyTodo").checked ? ITEMS.filter(i => !i.reviewed || i.user_id === cur) : ITEMS; }
+
+async function openItem(uid) {
+  if (!uid) { $("#checker").innerHTML = '<p class="nothing">No parsed JSON files found. Run automation_json_script\\batch_parse.py first.</p>'; return; }
+  if (dirty && !confirm("You have unsaved marks. Leave without saving?")) { $("#pick").value = cur; return; }
+  cur = uid; $("#pick").value = uid;
+  $("#checker").innerHTML = '<p class="nothing">Loading…</p>';
+  const [it, js] = await Promise.all([api("/api/item/" + encodeURIComponent(uid)), api("/api/json/" + encodeURIComponent(uid))]);
+  if (uid !== cur) return;
+  item = it; parsed = js;
+  $("#fileName").textContent = item.file || "(resume file not found)";
+  $("#comment").value = item.evaluation?.comment || "";
+  marks = {};
+  FIELDS.forEach(f => {
+    const e = item.evaluation?.fields?.[f.key] || {};
+    marks[f.key] = { present: e.present || null, parsed: e.parsed || null, note: e.note || "", correct: e.correct || "" };
+  });
+  const copy = o => JSON.parse(JSON.stringify(o || {}));
+  entryMarks = copy(item.evaluation?.entries); fixes = copy(item.evaluation?.fixes); added = copy(item.evaluation?.added);
+  rawJson = JSON.stringify(parsed, null, 2);
+  $("#jsonView").innerHTML = colorJson(rawJson); $("#jsonView").scrollTop = 0;
+  setDirty(false); showSaved(); renderChecker(); renderViewer(); updateNav();
+  $("#checker").scrollTop = 0;
+}
+
+function showSaved() {
+  const r = item?.evaluation?.overall?.result;
+  $("#savedPill").innerHTML = `ID <b>${esc(cur)}</b>` +
+    (r ? ` <span class="pill ${r}">saved: ${r} ${Math.round(item.evaluation.overall.score * 100)}%</span>` : "");
+}
+
+function next(step, preferTodo) {
+  const list = visible().map(i => i.user_id), i = list.indexOf(cur);
+  if (preferTodo)
+    for (let j = i + 1; j < list.length; j++)
+      if (!ITEMS.find(x => x.user_id === list[j]).reviewed) return openItem(list[j]);
+  const t = list[i + step];
+  if (t) openItem(t); else $("#status").textContent = step > 0 ? "This is the last resume." : "This is the first resume.";
+}
+function updateNav() {
+  const list = visible().map(i => i.user_id), i = list.indexOf(cur);
+  $("#prev").disabled = i <= 0; $("#next").disabled = i < 0 || i >= list.length - 1;
+}
+
+// ------------------------------------------------------------------ left: resume
+async function renderViewer() {
+  const v = $("#viewer"), src = "/api/file/" + encodeURIComponent(cur);
+  const openLink = `<a href="${src}?download=1">Open the file in Word</a>`;
+  if (item.view === "none") { v.innerHTML = '<div class="empty">Resume file not found in assets.</div>'; return; }
+  if (item.view === "pdf") { v.innerHTML = `<iframe src="${src}#view=FitH"></iframe>`; return; }
+  if (item.view === "image") { v.innerHTML = `<img src="${src}" alt="resume">`; return; }
+  if (item.view === "docx" && window.docx) {
+    v.innerHTML = '<div class="empty">Loading Word file…</div>';
+    const uid = cur;
+    try {
+      const blob = await (await fetch(src)).blob();
+      if (uid !== cur) return;
+      v.innerHTML = "";
+      await docx.renderAsync(blob, v, null, { inWrapper: true, ignoreLastRenderedPageBreak: true });
+    } catch (e) { v.innerHTML = `<div class="empty">Could not show this Word file.<br>${openLink}</div>`; }
+    return;
+  }
+  v.innerHTML = `<div class="empty">This file type (${esc(item.file)}) cannot be shown in the browser.<br>${openLink}</div>`;
+}
+
+// ------------------------------------------------------------------ JSON column
+function colorJson(txt) {
+  return txt.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/g,
+      (m, s, colon, lit) => s ? `<span class="${colon ? "k" : "s"}">${s}</span>${colon || ""}`
+                              : `<span class="${lit ? "b" : "n"}">${m}</span>`);
+}
+function showJson(on) {
+  localStorage.showJson = on ? "1" : "";
+  $("main").classList.toggle("withjson", on);
+  $("#jsonBtn").style.display = on ? "none" : "";
+}
+
+// ------------------------------------------------------------------ checker
+function box(label, value, full) {
+  let inner;
+  if (isEmpty(value)) inner = `<div class="box none">—</div>`;
+  else if (Array.isArray(value)) inner = `<div class="box">${value.map(x => esc(str(x))).join("<br>")}</div>`;
+  else inner = `<div class="box">${esc(str(value))}</div>`;
+  return `<div class="fld${full ? " full" : ""}"><label>${esc(label)}</label>${inner}</div>`;
+}
+function listBox(label, lines) {
+  lines = (lines || []).filter(Boolean);
+  return `<div class="fld full"><label>${esc(label)}</label>${lines.length
+    ? `<div class="box"><ul>${lines.map(x => `<li>${esc(str(x))}</li>`).join("")}</ul></div>` : `<div class="box none">—</div>`}</div>`;
+}
+function chipBox(label, arr) {
+  return `<div class="fld full"><label>${esc(label)}</label>${arr?.length
+    ? `<div class="chips">${arr.map(x => `<span class="chip">${esc(str(x))}</span>`).join("")}</div>` : `<div class="box none">—</div>`}</div>`;
+}
+
+function review(key) {                         // Present / Parsed controls for one checklist field
+  if (!marks[key]) return "";
+  return `<div class="rv" data-key="${key}">
+    <span>Present<span class="yn present" data-m="present"><button data-v="yes">Yes</button><button data-v="no">No</button></span></span>
+    <span>Parsed correctly<span class="yn" data-m="parsed"><button data-v="yes">Yes</button><button data-v="no">No</button></span></span>
+    <button class="note-btn">+ note</button></div>
+    ${ENTRY_SECTIONS.includes(key) ? "" : `<textarea class="correct" data-correct="${key}" rows="1" style="display:none"
+      placeholder="Correct value – what it should be (as written in the resume)"></textarea>`}
+    <input class="note" data-note="${key}" placeholder="What is wrong? (optional)" style="display:none">`;
+}
+
+function section(title, key, count, body) {
+  return `<div class="sec" data-sec="${key || ""}"><div class="sec-head"><h2>${esc(title)}</h2>
+    ${count != null ? `<span class="cnt">${count}</span>` : ""}${key ? review(key) : ""}</div>
+    <div class="sec-body">${body}</div></div>`;
+}
+
+function entry(sec, i, title, body) {
+  const m = (entryMarks[sec] || [])[i];
+  return `<div class="entry ${m === "yes" ? "ok" : m === "no" ? "no" : ""}" data-esec="${sec}" data-i="${i}">
+    <div class="entry-head"><span class="t">${title ? esc(title) : '<span class="nothing">(untitled)</span>'}</span>
+      <span style="font-size:12px;color:var(--muted)">this entry correct?</span>
+      <span class="ent"><button data-v="yes" class="${m === "yes" ? "on" : ""}">✔</button><button data-v="no" class="${m === "no" ? "on" : ""}">✖</button></span></div>
+    <div class="grid">${body}</div></div>`;
+}
+
+const startOf = e => e.start_date || (e.date_range && !e.end_date ? e.date_range : null);
+const endOf = e => e.is_current ? "Present" : e.end_date;
+const descOf = e => [e.description, ...(e.bullets || [])].filter(Boolean);
+
+// form layout of each entry type: [key, label, full width?, multi-line?]  (keys match the server)
+const SPEC = {
+  experience: { title: "Professional experience", one: "job",
+    head: e => [e.title, e.company].filter(Boolean).join(", "),
+    fields: [["title", "Job title"], ["company", "Employer / company"], ["start_date", "Start date"], ["end_date", "End date"],
+             ["location", "City / location"], ["employment_type", "Employment type"], ["description", "Description", true, true]] },
+  education: { title: "Education", one: "education",
+    head: e => [e.degree, e.institution].filter(Boolean).join(", "),
+    fields: [["degree", "Degree"], ["field_of_study", "Field of study"], ["institution", "School / institution", true],
+             ["start_date", "Start date"], ["end_date", "End date"], ["location", "City / location"], ["gpa", "GPA / grade"],
+             ["details", "Details", true, true]] },
+  projects: { title: "Projects", one: "project", head: e => e.name,
+    fields: [["name", "Project title"], ["subtitle", "Subtitle / role"], ["start_date", "Start date"], ["end_date", "End date"],
+             ["url", "Link", true], ["description", "Description", true, true]] },
+  certifications: { title: "Certificates", one: "certificate", head: e => typeof e === "object" ? e.name : String(e),
+    fields: [["name", "Certificate", true], ["issuer", "Issuer"], ["date", "Date"]] },
+};
+function valOf(e, key) {                       // the parsed value of one entry field
+  if (typeof e !== "object") return key === "name" ? e : null;
+  if (key === "start_date") return startOf(e);
+  if (key === "end_date") return endOf(e);
+  if (key === "description") return descOf(e);
+  return e[key];
+}
+const asText = v => isEmpty(v) ? "" : Array.isArray(v) ? v.map(str).join("\n") : str(v);
+
+function inputHtml(label, value, full, multi, attrs, changed) {
+  const tag = multi ? `<textarea class="edit${changed ? " changed" : ""}" rows="4" ${attrs}>${esc(value)}</textarea>`
+                    : `<input class="edit${changed ? " changed" : ""}" value="${esc(value)}" ${attrs}>`;
+  return `<div class="fld${full ? " full" : ""}"><label>${esc(label)}${changed ? ' <span class="fixed">corrected</span>' : ""}</label>${tag}</div>`;
+}
+
+function entryHtml(sec, i, e) {
+  const sp = SPEC[sec], m = (entryMarks[sec] || [])[i], fix = (fixes[sec] || {})[i] || {};
+  const editing = m === "no";
+  let body = sp.fields.map(([key, label, full, multi]) => {
+    const v = valOf(e, key);
+    if (editing) return inputHtml(label, key in fix ? fix[key] : asText(v), full, multi,
+                                  `data-fsec="${sec}" data-fi="${i}" data-fkey="${key}"`, key in fix);
+    if (key in fix) return inputHtml(label, fix[key], full, multi, "readonly", true);
+    return multi ? listBox(label, Array.isArray(v) ? v : v ? [v] : []) : box(label, v, full);
+  }).join("");
+  if (typeof e === "object") {
+    if (e.duration_months) body += box("Duration", `${e.duration_months} months`);
+    if (e.technologies?.length) body += chipBox("Technologies", e.technologies);
+  }
+  const hint = editing ? `<div class="fld full nothing" style="font-size:12px">Fix the wrong boxes below; only changed boxes are saved.</div>` : "";
+  return entry(sec, i, sp.head(e), hint + body);
+}
+
+function addedHtml(sec, i, e) {
+  const sp = SPEC[sec];
+  const body = sp.fields.map(([key, label, full, multi]) => inputHtml(label, e[key] || "", full, multi,
+    `data-asec="${sec}" data-ai="${i}" data-fkey="${key}"`, false)).join("");
+  return `<div class="entry added"><div class="entry-head"><span class="t">Missed ${esc(sp.one)} (added by reviewer)</span>
+    <button class="btn" data-remove="${sec}" data-ri="${i}" style="padding:2px 8px">Remove</button></div>
+    <div class="grid">${body}</div></div>`;
+}
+
+function renderChecker() {
+  const d = parsed || {}, b = d.basic_info || {}, c = b.contacts || {}, loc = b.location || {};
+  const locText = typeof loc === "object"
+    ? (loc.raw || [loc.city, loc.region, loc.country].filter(Boolean).join(", ")) + (loc.is_remote ? " (remote)" : "") : loc;
+  const others = [...(c.websites || []), ...(c.other_profiles || [])];
+
+  // personal details: one row per field, each with its own review
+  const prow = (key, label, value) => `<div class="prow" data-row="${key}">${box(label, value, true)}${review(key)}</div>`;
+  let h = section("Personal details", null, null,
+    prow("user_id", "User ID", d.user_id) + prow("name", "Full name", b.name) + prow("headline", "Job title / headline", b.job_title)
+    + prow("email", "Email", c.email) + prow("phone", "Phone", c.phone) + prow("location", "Address / location", locText)
+    + prow("linkedin", "LinkedIn", c.linkedin) + prow("github", "GitHub", c.github) + prow("other_links", "Other links / websites", others)
+    + (d.total_experience_years != null ? `<div class="prow">${box("Total experience (years, calculated)", d.total_experience_years, true)}</div>` : ""));
+
+  h += section("Profile summary", "summary", null, `<div class="grid">${box("Summary", d.summary, true)}</div>`);
+
+  const sk = d.skills || {}, flat = sk.flat || [];
+  let skBody = `<div class="grid">${chipBox("Skills", flat)}`;
+  if (!isEmpty(sk.categorized) && typeof sk.categorized === "object" && !Array.isArray(sk.categorized))
+    for (const [cat, arr] of Object.entries(sk.categorized)) if (Array.isArray(arr) && arr.length) skBody += chipBox(pretty(cat), arr);
+  h += section("Skills", "skills", flat.length, skBody + "</div>");
+
+  for (const sec of ENTRY_SECTIONS) {
+    const sp = SPEC[sec], list = d[sec] || [], add = added[sec] || [];
+    let body = list.length ? list.map((e, i) => entryHtml(sec, i, e)).join("") : '<p class="nothing">Nothing extracted.</p>';
+    body += add.map((e, i) => addedHtml(sec, i, e)).join("");
+    body += `<div style="margin-top:10px"><button class="btn" data-add="${sec}">+ Add missed ${sp.one}</button></div>`;
+    h += section(sp.title, sec, list.length, body);
+  }
+
+  const la = d.languages || [];
+  h += section("Languages", "languages", la.length, `<div class="grid">${chipBox("Languages",
+    la.map(x => typeof x === "object" ? [x.language || x.name, x.proficiency || x.level].filter(Boolean).join(" – ") : x))}</div>`);
+
+  const heads = d.metadata?.sections_detected || [];
+  h += section("Section headings found", "headings", heads.length, `<div class="grid">${chipBox("Heading → section",
+    heads.map(s => `${s.title} → ${s.type}`))}</div>`);
+
+  const extra = ["awards", "publications", "volunteer", "activities", "interests", "references", "other_sections"]
+    .filter(k => !isEmpty(d[k]));
+  if (extra.length) h += section("Other sections (no review)", null, null, `<div class="grid">${extra.map(k =>
+    Array.isArray(d[k]) ? listBox(pretty(k), d[k].map(x => typeof x === "object"
+      ? Object.values(x).filter(v => !isEmpty(v) && typeof v !== "object").join(" · ") : x))
+    : box(pretty(k), typeof d[k] === "object" ? JSON.stringify(d[k]) : d[k], true)).join("")}</div>`);
+
+  if (item.warnings?.length) h += `<p class="nothing">Parser warnings: ${esc(item.warnings.join("; "))}</p>`;
+  $("#checker").innerHTML = h;
+  FIELDS.forEach(f => paintRow(f.key));
+}
+
+// one click handler for all review buttons in the checker
+$("#checker").addEventListener("click", ev => {
+  const yn = ev.target.closest(".yn button");
+  if (yn) {
+    const key = yn.closest(".rv").dataset.key, m = yn.closest(".yn").dataset.m;
+    return setMark(key, m, yn.dataset.v);
+  }
+  const nb = ev.target.closest(".note-btn");
+  if (nb) { const n = document.querySelector(`.note[data-note="${nb.closest(".rv").dataset.key}"]`); n.style.display = ""; n.focus(); return; }
+  const en = ev.target.closest(".ent button");
+  if (en) {
+    const card = en.closest(".entry"), sec = card.dataset.esec, i = +card.dataset.i;
+    const n = (parsed?.[sec] || []).length, arr = entryMarks[sec] = entryMarks[sec] || [];
+    while (arr.length < n) arr.push(null);
+    arr[i] = arr[i] === en.dataset.v ? null : en.dataset.v;
+    if (arr[i] === "no") sectionWrong(sec);
+    return rerender();                             // ✖ turns the boxes into editable inputs
+  }
+  const addBtn = ev.target.closest("[data-add]");
+  if (addBtn) {
+    const sec = addBtn.dataset.add;
+    (added[sec] = added[sec] || []).push({});
+    sectionWrong(sec); return rerender();
+  }
+  const rm = ev.target.closest("[data-remove]");
+  if (rm) { added[rm.dataset.remove].splice(+rm.dataset.ri, 1); setDirty(true); return rerender(); }
+});
+
+function sectionWrong(sec) {                       // a wrong or missed entry: the section is not parsed correctly
+  if (!marks[sec]) return;
+  marks[sec].present = "yes"; marks[sec].parsed = "no"; setDirty(true);
+}
+function rerender() { const top = $("#checker").scrollTop; renderChecker(); $("#checker").scrollTop = top; }
+
+$("#checker").addEventListener("input", ev => {
+  const t = ev.target;
+  if (t.matches(".note")) { marks[t.dataset.note].note = t.value; return setDirty(true); }
+  if (t.matches(".correct")) { marks[t.dataset.correct].correct = t.value; return setDirty(true); }
+  if (t.dataset.fsec) {                            // correcting a parsed entry
+    const sec = t.dataset.fsec, i = t.dataset.fi, key = t.dataset.fkey;
+    const orig = asText(valOf(parsed[sec][+i], key));
+    const fx = ((fixes[sec] = fixes[sec] || {})[i] = fixes[sec][i] || {});
+    if (t.value.trim() === orig.trim()) delete fx[key]; else fx[key] = t.value;
+    t.classList.toggle("changed", key in fx);
+    return setDirty(true);
+  }
+  if (t.dataset.asec) { added[t.dataset.asec][+t.dataset.ai][t.dataset.fkey] = t.value; return setDirty(true); }
+});
+
+function hasValue(key) { return (item.values[key] || []).length > 0; }
+
+function setMark(key, m, v) {
+  const k = marks[key];
+  k[m] = k[m] === v ? null : v;                    // click again to clear
+  if (m === "present" && k.present && !k.parsed)   // helpful default, only if not chosen yet
+    k.parsed = k.present === "no" ? (hasValue(key) ? "no" : "yes") : (hasValue(key) ? null : "no");
+  setDirty(true); paintRow(key);
+}
+
+function paintRow(key) {
+  const rv = document.querySelector(`.rv[data-key="${key}"]`); if (!rv) return;
+  const k = marks[key];
+  rv.querySelectorAll(".yn").forEach(g =>
+    g.querySelectorAll("button").forEach(b => b.classList.toggle("on", k[g.dataset.m] === b.dataset.v)));
+  const holder = rv.closest(".prow") || rv.closest(".sec");
+  holder.classList.toggle("bad", k.parsed === "no");
+  const note = document.querySelector(`.note[data-note="${key}"]`);
+  if (note) { note.value = k.note; if (k.note || k.parsed === "no") note.style.display = ""; }
+  const corr = document.querySelector(`.correct[data-correct="${key}"]`);
+  if (corr) { corr.value = k.correct || ""; corr.style.display = (k.parsed === "no" || k.correct) ? "" : "none"; }
+  rv.querySelector(".note-btn").textContent = k.note ? "edit note" : "+ note";
+}
+
+function setDirty(v) {
+  dirty = v;
+  const n = FIELDS.filter(f => marks[f.key]?.present && marks[f.key]?.parsed).length;
+  $("#status").textContent = `${n}/${FIELDS.length} fields marked` + (v ? " · unsaved" : "");
+}
+
+function prefill() {
+  FIELDS.forEach(f => { marks[f.key].present = hasValue(f.key) ? "yes" : "no"; marks[f.key].parsed = "yes"; });
+  ENTRY_SECTIONS.forEach(s => { entryMarks[s] = (parsed?.[s] || []).map(() => "yes"); });
+  renderChecker(); setDirty(true);
+}
+
+async function save(goNext) {
+  const n = FIELDS.filter(f => marks[f.key].present && marks[f.key].parsed).length;
+  if (n < FIELDS.length && !confirm(`Only ${n} of ${FIELDS.length} fields are marked. Save anyway?`)) return;
+  localStorage.reviewer = $("#reviewer").value;
+  $("#status").textContent = "Saving…";
+  try {
+    const rec = await api("/api/eval/" + encodeURIComponent(cur), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fields: marks, entries: entryMarks, fixes, added, comment: $("#comment").value, reviewer: $("#reviewer").value })
+    });
+    item.evaluation = rec; showSaved(); setDirty(false);
+    $("#status").textContent = "Saved ✓";
+    await loadList(true);
+    if (goNext) next(1, true);
+  } catch (e) { $("#status").textContent = "Save failed: " + e.message; }
+}
+
+async function showStats() {
+  stats.showModal();
+  const d = await api("/api/stats");
+  const label = Object.fromEntries(FIELDS.map(f => [f.key, f.label]));
+  let h = `<p>Reviewed <b>${d.reviewed}</b> of ${d.parsed_total} ·
+    <span class="pill pass">pass ${d.results.pass || 0}</span>
+    <span class="pill fail">fail ${d.results.fail || 0}</span>
+    <span class="pill incomplete">incomplete ${d.results.incomplete || 0}</span></p>
+    <table><tr><th>Field</th><th>Present yes</th><th>Present no</th><th>Parsed yes</th><th>Parsed no</th><th>Accuracy</th></tr>`;
+  for (const [k, p] of Object.entries(d.fields))
+    h += `<tr><td>${esc(label[k] || k)}</td><td>${p.present_yes}</td><td>${p.present_no}</td>
+      <td>${p.parsed_yes}</td><td>${p.parsed_no}</td>
+      <td><b>${p.accuracy == null ? "–" : Math.round(p.accuracy * 100) + "%"}</b></td></tr>`;
+  h += `</table><h4 style="margin:16px 0 6px">Per entry (✔ / ✖ on each job, degree, project, certificate)</h4>
+    <table><tr><th>Section</th><th>✔ correct</th><th>✖ wrong</th><th>Accuracy</th></tr>`;
+  for (const [s, p] of Object.entries(d.entries || {})) {
+    const n = p.yes + p.no;
+    h += `<tr><td>${esc(pretty(s))}</td><td>${p.yes}</td><td>${p.no}</td><td><b>${n ? Math.round(100 * p.yes / n) + "%" : "–"}</b></td></tr>`;
+  }
+  $("#statsBody").innerHTML = h + "</table>";
+}
+
+// ------------------------------------------------------------------ wiring
+$("#pick").onchange = e => openItem(e.target.value);
+$("#prev").onclick = () => next(-1);
+$("#next").onclick = () => next(1);
+$("#save").onclick = () => save(false);
+$("#saveNext").onclick = () => save(true);
+$("#prefill").onclick = prefill;
+$("#clear").onclick = () => {
+  if (!confirm("Clear all marks and corrections for this resume?")) return;
+  FIELDS.forEach(f => { marks[f.key] = { present: null, parsed: null, note: "", correct: "" }; });
+  entryMarks = {}; fixes = {}; added = {}; renderChecker(); setDirty(true);
+};
+$("#statsBtn").onclick = showStats;
+$("#onlyTodo").onchange = async () => { await loadList(true); updateNav(); };
+$("#jsonBtn").onclick = () => showJson(true);
+$("#hideJson").onclick = () => showJson(false);
+$("#copyJson").onclick = async () => {
+  try { await navigator.clipboard.writeText(rawJson); $("#status").textContent = "JSON copied"; }
+  catch { $("#status").textContent = "Copy failed"; }
+};
+$("#comment").oninput = () => setDirty(true);
+window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(false); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); save(true); }
+  else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); next(1); }
+  else if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); next(-1); }
+});
+showJson(!!localStorage.showJson);
+
+(async () => {
+  try {
+    await loadList(false);
+    const first = ITEMS.find(i => !i.reviewed) || ITEMS[0];
+    await openItem(first?.user_id);
+  } catch (e) { $("#checker").textContent = "Could not load: " + e.message; }
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 """Regression tests: run with  venv\\Scripts\\python.exe -m pytest tests -q"""
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -8,6 +9,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+# the rule regression tests check the native extraction; Docling tests pass extractor= explicitly
+os.environ.setdefault("CV_EXTRACTOR", "native")
 
 import cvparsing as cv  # noqa: E402
 import cv_insights  # noqa: E402
@@ -27,6 +30,15 @@ PARSER = cv.ResumeParser()
     ("Depuis janvier 2022", "2022-01", None, True),
     ("2021 - heute", "2021", None, True),
     ("2010-11", "2010", "2011", False),
+    # two-digit years after a month, hyphenated month-year, year-month ranges
+    ("Jun'19-Jul'19", "2019-06", "2019-07", False),
+    ("October'23 - Present", "2023-10", None, True),
+    ("Jan '19 - Dec '20", "2019-01", "2020-12", False),
+    ("Mar-19 to Feb-21", "2019-03", "2021-02", False),
+    ("May'98 - Jun'02", "1998-05", "2002-06", False),
+    ("Dec-2022 to Sep-2023", "2022-12", "2023-09", False),
+    ("2022-12 to 2023-09", "2022-12", "2023-09", False),
+    ("Worked from Jan-2020 till date", "2020-01", None, True),
 ])
 def test_date_ranges(text, start, end, current):
     d = cv.find_dates(text)[0]
@@ -388,6 +400,52 @@ def test_forced_docling_and_native(monkeypatch):
     assert r["metadata"]["extraction"]["used"] == "native"
 
 
+def test_education_table_with_header_row():
+    text = ("Rahul Patil\nrahul@example.com\n\n# Education\n"
+            "Standers\tUniversity\tYear\n"
+            "T.Y.B.B.A.\tPune University\t2012\n"
+            "H.S.C.\tMaharashtra Board\t2009\n"
+            "S.S.C.\tMaharashtra Board\t2007\n")
+    edu = PARSER.parse_text(text)["education"]
+    assert [(e["degree"], e["institution"], e["end_date"]) for e in edu] == [
+        ("T.Y.B.B.A.", "Pune University", "2012"),
+        ("H.S.C.", "Maharashtra Board", "2009"),
+        ("S.S.C.", "Maharashtra Board", "2007"),
+    ]
+    assert edu[0]["degree_level"] == "bachelor" and edu[1]["degree_level"] == "high_school"
+    assert all(e["field_of_study"] is None and not e["details"] for e in edu)
+
+
+def test_docling_primary_without_entries_compares_native(monkeypatch):
+    class Empty:
+        def iterate_items(self):
+            return iter([])
+    _fake_docling(monkeypatch, Empty())
+    r = cv.ResumeParser(extractor="docling").parse(_a_sample())
+    ext = r["metadata"]["extraction"]
+    assert ext["fallback_reason"] == "weak_docling"
+    assert ext["used"] == "native" and r["basic_info"]["name"] == "Alan Susa"
+
+
+def test_docling_primary_failure_uses_native(monkeypatch):
+    monkeypatch.setattr(dx, "available", lambda: True)
+
+    def broken(path, links=None):
+        raise RuntimeError("models missing")
+    monkeypatch.setattr(dx, "extract", broken)
+    r = cv.ResumeParser(extractor="docling").parse(_a_sample())
+    ext = r["metadata"]["extraction"]
+    assert ext["used"] == "native" and ext["fallback_reason"] == "docling_failed"
+
+
+def test_default_mode_is_docling_when_installed(monkeypatch):
+    monkeypatch.delenv("CV_EXTRACTOR", raising=False)
+    monkeypatch.setattr(dx, "available", lambda: True)
+    assert dx.mode() == "docling"
+    monkeypatch.setattr(dx, "available", lambda: False)
+    assert dx.mode() == "native"
+
+
 def test_docling_failure_keeps_native(monkeypatch):
     monkeypatch.setattr(dx, "available", lambda: True)
     monkeypatch.setattr(dx, "pdf_has_tables", lambda path, max_pages=4: True)
@@ -575,3 +633,51 @@ def test_ner_splits_undecided_header_and_rejects_place_as_company():
     fake = FakeNER([("TITLE", "Correctional Officer", 0.98), ("COMPANY", "Chicago", 0.86)])
     ner_refiner.NERRefiner(fake).refine(result)
     assert (job["title"], job["company"]) == ("Correctional Officer", "Cook County Sheriff")
+
+
+# ----------------------------------------------------------------- Indian resume layouts
+def test_key_value_experience_blocks():
+    text = """Ravi Kumar
+ravi@example.com
+
+CAREER PROFILE
+Company Name : Oxford Global Service
+Period: - November 2012 to February 2014.
+Designation: - Office Administration cum Computer Operator.
+Company Name : Kedia Hospital.
+Period: - May 2015 to November 2016.
+Designation: - Back Office
+Company name : First Flight Courier Pvt. Ltd.
+Period :- March 2017 to Dec 2017
+Designation :- Receptionist cum Admin Executive
+"""
+    exp = PARSER.parse_text(text)["experience"]
+    assert [(e["company"], e["title"], e["start_date"], e["end_date"]) for e in exp] == [
+        ("Oxford Global Service", "Office Administration cum Computer Operator", "2012-11", "2014-02"),
+        ("Kedia Hospital", "Back Office", "2015-05", "2016-11"),
+        ("First Flight Courier Pvt. Ltd", "Receptionist cum Admin Executive", "2017-03", "2017-12"),
+    ]
+
+
+def test_organizational_experience_heading():
+    assert cv.classify_heading("Organizational Experience") == "experience"
+    assert cv.classify_heading("Organisational Experience") == "experience"
+
+
+def test_key_responsibilities_label_stays_inside_the_job():
+    sections = [cv.Section("experience", "Work Experience", [cv.Line("x")], 0),
+                cv.Section("other", "Key Responsibilities", [cv.Line("y")], 0),
+                cv.Section("other", "Roles & Responsibilities", [cv.Line("z")], 0)]
+    cv.infer_other_roles(sections)
+    assert [l.flat for l in sections[0].lines] == ["x", "y", "z"]
+    assert not sections[1].lines and not sections[2].lines
+
+
+@pytest.mark.parametrize("title,company,want", [
+    ("Mumbai as Deputy Manager", "HDFC Bank", ("Deputy Manager", "HDFC Bank", "Mumbai")),
+    ("in Tata AIG as Researcher", None, ("Researcher", "Tata AIG", None)),
+    ("Worked as Sales Executive", None, ("Sales Executive", None, None)),
+    ("Senior Manager", "Acme", ("Senior Manager", "Acme", None)),
+])
+def test_role_after_as(title, company, want):
+    assert cv._split_as_title(title, company, None)[:3] == want
