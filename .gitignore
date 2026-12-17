@@ -25,3 +25,8 @@ LLM_Eval/llm_errors.txt
 LLM_Eval/cache/
 LLM_Eval/llm_json/
 Testing_OCR/evaluations.json
+# line model: training data and weights come from real resumes
+models/
+
+# per-upload pipeline traces (real resumes)
+debug/

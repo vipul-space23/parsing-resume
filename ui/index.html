@@ -79,6 +79,11 @@ header.top .sub { color: var(--muted); font-size: 13px; }
 .tabs .tab { background: none; border: 0; padding: 7px 14px; border-radius: 8px; color: var(--muted); font-weight: 550; }
 .tabs .tab[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
 .tabs .spacer { flex: 1; }
+.steps { padding: 14px 18px; } .step { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 10px; padding: 8px 12px; }
+.step > summary { cursor: pointer; } .steps details details { margin: 6px 0 6px 8px; }
+.tscroll { overflow: auto; max-height: 420px; margin: 6px 0; }
+table.tr { border-collapse: collapse; font-size: 12.5px; } table.tr td, table.tr th { border: 1px solid var(--line); padding: 4px 6px; vertical-align: top; text-align: left; white-space: pre-wrap; max-width: 420px; }
+pre.json.small { max-height: 360px; font-size: 12px; padding: 8px 10px; } .tbl { margin: 8px 0 16px; }
 .btn { background: var(--panel); border: 1px solid var(--line); color: var(--ink); padding: 6px 12px; border-radius: 8px; font-size: 13.5px; }
 .btn:hover { border-color: var(--accent); color: var(--accent); }
 
@@ -393,7 +398,11 @@ function renderOverview(d) {
 
   const llm = meta.llm, ner = meta.ner;
   const nerText = ner ? ner.model + " · " + (ner.fields_filled.length
-    ? "filled " + ner.fields_filled.join(", ") : "nothing missing") + " · " + ner.seconds + " s" : "not used";
+    ? "filled " + ner.fields_filled.join(", ") : "nothing missing")
+    + ((ner.fields_changed || []).length ? " · corrected " + ner.fields_changed.join(", ") : "")
+    + (ner.agreement ? " · agree " + ner.agreement.agree + ", disagree " + ner.agreement.disagree : "")
+    + ((ner.review || []).length ? " · check: " + ner.review.join(", ") : "")
+    + " · " + ner.seconds + " s" : "not used";
   body.append(block("About this result", 0, el("dl", {class: "kv"},
     el("dt", null, "File"), el("dd", null, meta.source || ""),
     el("dt", null, "Read with"), el("dd", null, (meta.backend || "") + (meta.pages ? " · " + meta.pages + " page(s)" : "")),
@@ -543,6 +552,68 @@ function renderInsights(d) {
   return [root];
 }
 
+// ---------------------------------------------------------------- pipeline steps
+function grid(rows, head) {   // rows: arrays of cell values -> <table>
+  const td = (v, h) => el(h ? "th" : "td", null, v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  return el("div", {class: "tscroll"}, el("table", {class: "tr"},
+    head ? el("thead", null, el("tr", null, head.map((h) => td(h, true)))) : null,
+    el("tbody", null, rows.map((r) => el("tr", null, r.map((v) => td(v)))))));
+}
+function step(n, title, open, ...kids) {
+  return el("details", {class: "step", open: open || null}, el("summary", null, el("b", null, n + ". "), title), ...kids);
+}
+const pre = (lines) => el("pre", {class: "json small"}, (lines || []).join("\n") || "(none)");
+function cellGrid(t) {         // a table's cells with merged cells drawn as spans
+  const rows = [];
+  for (let r = 0; r < t.n_rows; r++) rows.push(el("tr", null, t.cells.filter((c) => c.row === r).map((c) =>
+    el(c.header ? "th" : "td", {rowspan: c.row_span, colspan: c.col_span}, c.text))));
+  return el("div", {class: "tscroll"}, el("table", {class: "tr cells"}, el("tbody", null, rows)));
+}
+function entryRows(list, keys) { return (list || []).map((e) => keys.map((k) => Array.isArray(e[k]) ? e[k].join(" • ") : e[k])); }
+const EXP = ["title", "company", "location", "date_range", "bullets"];
+const EDU = ["degree", "field_of_study", "institution", "date_range", "gpa"];
+function renderSteps(it) {
+  const t = it.trace, d = it.data, m = d.metadata || {};
+  if (!t) return el("div", {class: "error"}, "No trace for this result (restart the server with the new code).");
+  const ex = m.extraction || {};
+  const out = el("div", {class: "steps"});
+  out.append(step(1, "Extraction: used " + (ex.used || "?") + (ex.fallback_reason ? " (reason: " + ex.fallback_reason + ")" : "")
+      + (ex.scores ? " · scores " + JSON.stringify(ex.scores) : ""), true,
+    el("p", {class: "hint"}, "Each line: page, column, tag (H heading · T table record · • bullet), text. Cells are separated by |."),
+    ...t.runs.map((r) => el("details", null, el("summary", null, "Lines from " + r.backend + " (" + r.lines.length + ")"), pre(r.lines))),
+    t.pdfplumber_lines ? el("details", null, el("summary", null, "pdfplumber reading of the same PDF (" + t.pdfplumber_lines.length + " lines)"), pre(t.pdfplumber_lines)) : ""));
+  const tabs = m.tables || [];
+  out.append(step(2, "Tables: " + tabs.length + " table(s) read as records", tabs.length > 0,
+    ...tabs.map((tb) => el("div", {class: "tbl"},
+      el("p", null, el("b", null, tb.id), " · " + tb.kind + " · section " + tb.section + " · pages " + tb.pages.join(",")
+        + (tb.notes.length ? " · " + tb.notes.join("; ") : "")),
+      cellGrid(tb),
+      el("p", {class: "hint"}, "Records:"),
+      grid(tb.records.map((r) => [JSON.stringify(r.fields), r.extra.join(" | ")]), ["fields", "extra"]),
+      tb.disagreements.length ? grid(tb.disagreements.map((x) => [JSON.stringify(x)]), ["Docling vs pdfplumber differences"]) : ""))));
+  const det = m.section_detection || [];
+  const run = t.runs[t.runs.length - 1] || {sections: [], preamble: []};
+  out.append(step(3, "Sections: " + run.sections.map((s) => s.kind).join(", "), false,
+    grid(det.map((r) => [r.heading, r.method, r.section, r.final_section, r.confidence, r.decision, r.review ? "review" : "", r.reason]),
+      ["heading", "method", "section", "final", "confidence", "decision", "", "reason"]),
+    el("details", null, el("summary", null, "Top of the page (before the first heading)"), pre(run.preamble)),
+    ...run.sections.map((s) => el("details", null, el("summary", null, s.kind + " ← \"" + s.title + "\" (" + s.n_lines + " lines)"), pre(s.lines)))));
+  const r = t.rules || {};
+  out.append(step(4, "Rules + regex result (before NER)", false,
+    pre(JSON.stringify(r.basic_info || {}, null, 2).split("\n")),
+    el("p", {class: "hint"}, "Experience"), grid(entryRows(r.experience, EXP), EXP),
+    el("p", {class: "hint"}, "Education"), grid(entryRows(r.education, EDU), EDU)));
+  const ner = m.ner;
+  out.append(step(5, ner ? "NER compared with the rules: " + JSON.stringify(ner.agreement || {}) : "NER: not used (tick the NER box)", !!ner,
+    ner ? grid((ner.comparison || []).map((c) => [c.field, c.rule, c.ner, c.ner_confidence, c.selected, c.status, c.reason, c.review ? "review" : ""]),
+      ["field", "rule value", "NER value", "conf.", "selected", "status", "why", ""]) : ""));
+  out.append(step(6, "Final JSON (after NER + insights)", false,
+    el("p", {class: "hint"}, "Experience"), grid(entryRows(d.experience, EXP), EXP),
+    el("p", {class: "hint"}, "Education"), grid(entryRows(d.education, EDU), EDU),
+    el("p", {class: "hint"}, "Full JSON: see the JSON tab." + (m.debug_file ? " Saved to " + m.debug_file : ""))));
+  return out;
+}
+
 function render() {
   const main = $("main");
   main.replaceChildren();
@@ -570,11 +641,12 @@ function render() {
   const tabBtn = (id, label) => el("button", {class: "tab", role: "tab", "aria-selected": String(tab === id),
     onclick: () => { tab = id; render(); }}, label);
   main.append(el("div", {class: "tabs", role: "tablist"},
-    tabBtn("overview", "Overview"), tabBtn("insights", "Insights"), tabBtn("json", "JSON"),
+    tabBtn("overview", "Overview"), tabBtn("insights", "Insights"), tabBtn("steps", "Pipeline steps"), tabBtn("json", "JSON"),
     el("span", {class: "spacer"}), el("button", {class: "btn", onclick: () => window.print()}, "Print"), copyBtn, saveBtn));
   tipBox.hidden = true;
   if (tab === "json") main.append(el("pre", {class: "json"}, jsonText));
   else if (tab === "insights") main.append(...renderInsights(it.data));
+  else if (tab === "steps") main.append(renderSteps(it));
   else main.append(...renderOverview(it.data));
 }
 
@@ -598,10 +670,11 @@ async function parseFile(file) {
   const useLlm = llmAvailable && $("llm").checked;
   const useNer = nerAvailable && $("ner").checked;
   try {
-    const resp = await fetch("/parse?llm=" + (useLlm ? "1" : "0") + "&ner=" + (useNer ? "1" : "0"),
+    const resp = await fetch("/parse?trace=1&llm=" + (useLlm ? "1" : "0") + "&ner=" + (useNer ? "1" : "0"),
                              {method: "POST", body: form});
     const data = await resp.json().catch(() => ({error: "The server returned an unreadable answer."}));
     if (!resp.ok) throw new Error(data.error || ("Request failed (" + resp.status + ")"));
+    it.trace = data.metadata.trace; delete data.metadata.trace;   // shown in "Pipeline steps"
     it.state = "done"; it.data = data; it.seconds = data.metadata.seconds;
   } catch (e) {
     it.state = "error"; it.error = e.message || "Could not reach the server.";

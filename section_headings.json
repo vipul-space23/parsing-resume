@@ -1,0 +1,449 @@
+{
+  "_about": [
+    "Section-heading dictionary used by section_classifier.py, AFTER the built-in heading regex",
+    "of cvparsing.py (classify_heading) found nothing. Edit freely: no code change needed.",
+    "Keys under 'sections' are the parser's section types. 'headings' match with high confidence;",
+    "'ambiguous' headings (single generic words) are used only when the lines below agree.",
+    "Write headings in plain words; case, punctuation and '&' / 'and' do not matter.",
+    "Deliberately NOT here: skill names such as 'Administration', 'Auditing', 'Sales' (they are",
+    "content, not headings) and 'Roles & Responsibilities' (a label inside a job)."
+  ],
+  "sections": {
+    "experience": {
+      "headings": [
+        "experience",
+        "work experience",
+        "professional experience",
+        "employment",
+        "employment history",
+        "employment experience",
+        "employment record",
+        "employment details",
+        "work history",
+        "work record",
+        "career history",
+        "career journey",
+        "professional journey",
+        "my professional journey",
+        "career progression",
+        "occupational history",
+        "positions held",
+        "additional positions held",
+        "previous employment",
+        "other employment",
+        "related experience",
+        "relevant experience",
+        "career related experience",
+        "summary of experience",
+        "experience highlights",
+        "additional experience",
+        "other experience",
+        "professional background",
+        "professional history",
+        "corporate experience",
+        "industry experience",
+        "internship experience",
+        "internships",
+        "internship",
+        "global experience",
+        "international experience",
+        "sales experience",
+        "business experience",
+        "consulting experience",
+        "teaching experience",
+        "coaching experience",
+        "college experience",
+        "student teaching",
+        "job history",
+        "military service",
+        "military experience",
+        "military background",
+        "organizational experience",
+        "work profile",
+        "job profile",
+        "experience summary",
+        "experience details",
+        "career details",
+        "work details",
+        "professional career",
+        "employment profile",
+        "industrial experience",
+        "work exposure",
+        "professional exposure",
+        "career snapshot"
+      ],
+      "ambiguous": [
+        "employers",
+        "military",
+        "career profile",
+        "career highlights",
+        "exposure"
+      ]
+    },
+    "education": {
+      "headings": [
+        "education",
+        "educational background",
+        "academic background",
+        "educational history",
+        "academic qualifications",
+        "academic qualification",
+        "educational qualifications",
+        "educational qualification",
+        "academic credentials",
+        "academic profile",
+        "academic record",
+        "academic records",
+        "scholastic record",
+        "academic details",
+        "educational details",
+        "education details",
+        "learning history",
+        "academic journey",
+        "education and training",
+        "education and credentials",
+        "educational preparation",
+        "professional education",
+        "other education",
+        "additional education",
+        "related coursework",
+        "related course work",
+        "relevant coursework",
+        "select coursework",
+        "coursework",
+        "study abroad",
+        "professional qualifications",
+        "professional qualification",
+        "academics",
+        "education and professional development",
+        "educational credentials",
+        "academic summary",
+        "educational profile",
+        "qualification details",
+        "academic achievements and education"
+      ],
+      "ambiguous": [
+        "qualifications",
+        "qualification",
+        "senior thesis",
+        "schooling"
+      ]
+    },
+    "summary": {
+      "headings": [
+        "summary",
+        "professional summary",
+        "profile",
+        "professional profile",
+        "career objective",
+        "objective",
+        "employment objective",
+        "professional objective",
+        "teaching objective",
+        "career goal",
+        "career goals",
+        "statement of purpose",
+        "target job",
+        "job target",
+        "professional overview",
+        "synopsis",
+        "background summary",
+        "summary of qualifications",
+        "highlights of qualifications",
+        "key qualifiers",
+        "about me",
+        "personal statement",
+        "personal profile",
+        "executive summary",
+        "career summary",
+        "profile summary",
+        "introduction",
+        "career overview",
+        "professional synopsis",
+        "objective statement",
+        "brief profile",
+        "career vision",
+        "background qualifications"
+      ],
+      "ambiguous": [
+        "goal",
+        "purpose",
+        "position",
+        "highlights",
+        "overview",
+        "background"
+      ]
+    },
+    "skills": {
+      "headings": [
+        "skills",
+        "technical skills",
+        "core competencies",
+        "technical expertise",
+        "areas of expertise",
+        "technical toolbox",
+        "key skills",
+        "core skills",
+        "it skills",
+        "computer skills",
+        "computer knowledge",
+        "computer experience",
+        "computer languages",
+        "software skills",
+        "software hardware",
+        "software proficiency",
+        "tools and technologies",
+        "tech stack",
+        "related skills",
+        "relevant skills",
+        "special skills",
+        "professional skills",
+        "career skills",
+        "special talents",
+        "proficiency areas",
+        "competencies",
+        "skill set",
+        "skillset",
+        "skills summary",
+        "technical proficiency",
+        "soft skills",
+        "functional skills",
+        "technical competencies",
+        "key competencies",
+        "areas of strength",
+        "technical knowledge",
+        "technical summary",
+        "skills and abilities"
+      ],
+      "ambiguous": [
+        "abilities",
+        "strengths",
+        "personal traits",
+        "specialty",
+        "expertise",
+        "areas of knowledge",
+        "areas of experience",
+        "management",
+        "knowledge",
+        "tools",
+        "technologies"
+      ]
+    },
+    "projects": {
+      "headings": [
+        "projects",
+        "project portfolio",
+        "selected projects",
+        "key projects",
+        "professional projects",
+        "academic projects",
+        "course projects",
+        "related projects",
+        "notable projects",
+        "special projects",
+        "research projects",
+        "projects handled",
+        "project details",
+        "project experience",
+        "major projects",
+        "mini projects",
+        "personal projects",
+        "projects undertaken",
+        "project work"
+      ],
+      "ambiguous": [
+        "portfolio",
+        "work samples",
+        "independent research",
+        "project",
+        "academic project"
+      ]
+    },
+    "certifications": {
+      "headings": [
+        "certifications",
+        "certificates",
+        "certification",
+        "licenses",
+        "licences",
+        "licenses and certifications",
+        "credentials",
+        "training and certifications",
+        "professional certifications",
+        "special training",
+        "specialized training",
+        "advanced training",
+        "related training",
+        "licensing and specialized training",
+        "online courses",
+        "trainings attended",
+        "training attended",
+        "military training",
+        "certification courses",
+        "courses and certifications",
+        "trainings",
+        "workshops"
+      ],
+      "ambiguous": [
+        "training",
+        "professional development",
+        "courses"
+      ]
+    },
+    "awards": {
+      "headings": [
+        "awards",
+        "achievements",
+        "accomplishments",
+        "honors",
+        "honours",
+        "recognition",
+        "accolades",
+        "commendations",
+        "distinctions",
+        "fellowships",
+        "scholarships",
+        "scholarships and awards",
+        "academic honors",
+        "academic honours",
+        "academic awards",
+        "special awards",
+        "special recognition",
+        "acknowledgements",
+        "career achievements",
+        "athletic achievements",
+        "research grants",
+        "honors and awards",
+        "awards and achievements",
+        "awards and recognition",
+        "key achievements",
+        "notable accomplishments"
+      ],
+      "ambiguous": []
+    },
+    "publications": {
+      "headings": [
+        "publications",
+        "research publications",
+        "papers",
+        "published work",
+        "published works",
+        "conference presentations",
+        "professional presentations",
+        "papers presented",
+        "conferences attended",
+        "research papers",
+        "journal publications"
+      ],
+      "ambiguous": [
+        "presentations",
+        "exhibits",
+        "research"
+      ]
+    },
+    "languages": {
+      "headings": [
+        "languages",
+        "language proficiency",
+        "languages known",
+        "linguistic skills",
+        "language skills",
+        "language competencies",
+        "foreign languages",
+        "foreign language",
+        "known languages"
+      ],
+      "ambiguous": [
+        "language"
+      ]
+    },
+    "interests": {
+      "headings": [
+        "interests",
+        "hobbies",
+        "hobbies and interests",
+        "interests and hobbies",
+        "personal interests",
+        "current research interests",
+        "research interests"
+      ],
+      "ambiguous": []
+    },
+    "activities": {
+      "headings": [
+        "activities",
+        "extracurricular activities",
+        "extracurricular",
+        "extra curricular activities",
+        "co curricular activities",
+        "cocurricular activities",
+        "leadership experience",
+        "student organizations",
+        "community involvement",
+        "professional activities",
+        "related activities",
+        "related work activities",
+        "professional and community activities",
+        "civic activities",
+        "city involvement",
+        "affiliations",
+        "associations",
+        "professional associations",
+        "professional affiliations",
+        "professional memberships",
+        "memberships",
+        "club memberships",
+        "memberships and activities",
+        "positions of responsibility",
+        "honors activities organizations"
+      ],
+      "ambiguous": [
+        "leadership",
+        "committees",
+        "involvement",
+        "membership"
+      ]
+    },
+    "volunteer": {
+      "headings": [
+        "volunteer experience",
+        "volunteer work",
+        "volunteerism",
+        "volunteering",
+        "community service"
+      ],
+      "ambiguous": []
+    },
+    "references": {
+      "headings": [
+        "references",
+        "referees"
+      ],
+      "ambiguous": [
+        "reference"
+      ]
+    },
+    "contact": {
+      "headings": [
+        "personal information",
+        "personal data",
+        "personal details",
+        "personal background",
+        "contact information",
+        "contact details"
+      ],
+      "ambiguous": [
+        "personal"
+      ]
+    },
+    "other": {
+      "headings": [
+        "miscellaneous",
+        "relocation",
+        "additional information",
+        "declaration"
+      ],
+      "ambiguous": []
+    }
+  }
+}

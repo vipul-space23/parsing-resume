@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 # the rule regression tests check the native extraction; Docling tests pass extractor= explicitly
 os.environ.setdefault("CV_EXTRACTOR", "native")
+# no MiniLM download in tests: the heading tests install a fake encoder where they need one
+os.environ.setdefault("CV_SECTION_MINILM", "off")
 
 import cvparsing as cv  # noqa: E402
 import cv_insights  # noqa: E402
@@ -391,6 +393,7 @@ def test_auto_compares_with_docling_on_tables(monkeypatch):
 
 
 def test_forced_docling_and_native(monkeypatch):
+    monkeypatch.setenv("CV_CROSSCHECK", "off")          # pure Docling, no native comparison
     _fake_docling(monkeypatch, TABLE_DOC)
     r = cv.ResumeParser(extractor="docling").parse(_a_sample())
     assert r["metadata"]["extraction"]["used"] == "docling"
@@ -586,6 +589,122 @@ def test_ner_fills_missing_company_and_school():
     assert "experience[0].company" in result["metadata"]["ner"]["fields_filled"]
 
 
+def _mini(**over):
+    """A small rule-based result to compare against fake NER predictions."""
+    r = {"basic_info": {"name": "Asha Verma", "job_title": None,
+                        "contacts": {"email": ["asha@example.com"], "phone": ["+91 98765 43210"]},
+                        "location": {"raw": "Pune, India", "city": "Pune"}},
+         "experience": [{"title": "Developer", "company": "Infosys", "location": None,
+                         "date_range": "Jan 2020 - Mar 2022", "start_date": "2020-01",
+                         "end_date": "2022-03", "is_current": False,
+                         "_raw": "Software Developer | Infosys | Jan 2020 - Mar 2022"}],
+         "education": [], "skills": {"flat": ["Python"], "structured": {}},
+         "certifications": [], "languages": [], "metadata": {"warnings": []},
+         "_text": "Asha Verma\nasha@example.com\nSoftware Developer | Infosys"}
+    r.update(over)
+    return r
+
+
+def _rec(result, field):
+    return next(r for r in result["metadata"]["ner"]["comparison"] if r["field"] == field)
+
+
+def test_ner_fuller_title_replaces_rule_title():
+    r = _mini()
+    ner_refiner.NERRefiner(FakeNER([("TITLE", "Software Developer", 0.93),
+                                    ("COMPANY", "Infosys", 0.95)])).refine(r)
+    job = r["experience"][0]
+    assert (job["title"], job["company"]) == ("Software Developer", "Infosys")
+    t = _rec(r, "experience[0].title")
+    assert (t["rule"], t["ner"], t["selected"], t["status"], t["source"]) == \
+        ("Developer", "Software Developer", "Software Developer", "disagree", "ner")
+    assert t["ner_confidence"] == 0.93 and "fuller form" in t["reason"]
+    assert t["evidence"]["original"] == "Software Developer"
+    assert _rec(r, "experience[0].company")["status"] == "agree"
+    assert "experience[0].title" in r["metadata"]["ner"]["fields_changed"]
+
+
+def test_ner_company_that_is_a_place_is_rejected_or_replaced():
+    r = _mini()
+    r["experience"][0].update(company="Pune", _raw="Developer | Pune | Tata Consultancy Services")
+    ner_refiner.NERRefiner(FakeNER([("COMPANY", "Tata Consultancy Services", 0.9)])).refine(r)
+    assert r["experience"][0]["company"] == "Tata Consultancy Services"
+    assert "is a place" in _rec(r, "experience[0].company")["reason"]
+
+    r = _mini()                                          # NER calls a city the company
+    r["experience"][0]["_raw"] = "Developer | Infosys | Pune"
+    ner_refiner.NERRefiner(FakeNER([("COMPANY", "Pune", 0.99)])).refine(r)
+    assert r["experience"][0]["company"] == "Infosys"
+    assert "NER value rejected" in _rec(r, "experience[0].company")["reason"]
+
+
+def test_ner_title_that_is_a_responsibility_is_rejected():
+    r = _mini()
+    r["experience"][0].update(title=None, _raw="Infosys\nManaged a team of five engineers.")
+    ner_refiner.NERRefiner(FakeNER([("TITLE", "Managed a team of five engineers", 0.97)])).refine(r)
+    rec = _rec(r, "experience[0].title")
+    assert r["experience"][0]["title"] is None
+    assert (rec["status"], rec["source"]) == ("ner_only", "none") and "responsibility" in rec["reason"]
+
+
+def test_ner_different_valid_values_keep_rule_and_flag_review():
+    r = _mini()
+    r["experience"][0]["_raw"] = "Developer | Infosys | Wipro Technologies Ltd"
+    ner_refiner.NERRefiner(FakeNER([("COMPANY", "Wipro Technologies Ltd", 0.97)])).refine(r)
+    rec = _rec(r, "experience[0].company")
+    assert r["experience"][0]["company"] == "Infosys"                # confidence alone never wins
+    assert rec["status"] == "disagree" and rec["review"]
+    assert "experience[0].company" in r["metadata"]["ner"]["review"]
+
+
+def test_ner_dates_fill_and_validate():
+    r = _mini()
+    r["experience"][0].update(date_range=None, start_date=None, end_date=None,
+                              _raw="Developer | Infosys | Jan 2020 - Mar 2022")
+    ner_refiner.NERRefiner(FakeNER([("DATE", "Jan 2020 - Mar 2022", 0.95)])).refine(r)
+    job = r["experience"][0]
+    assert (job["start_date"], job["end_date"]) == ("2020-01", "2022-03")
+    assert _rec(r, "experience[0].dates")["source"] == "ner"
+
+    r = _mini()                                                     # same dates: agreement
+    ner_refiner.NERRefiner(FakeNER([("DATE", "Jan 2020 - Mar 2022", 0.95)])).refine(r)
+    assert _rec(r, "experience[0].dates")["status"] == "agree"
+
+
+def test_ner_skills_validated_and_rules_kept():
+    r = _mini(_text="Python, Kubernetes and management\nmanagement")
+    ner_refiner.NERRefiner(FakeNER([("SKILL", "Kubernetes", 0.95), ("SKILL", "management", 0.99),
+                                    ("SKILL", "Python", 0.99)])).refine(r)
+    rec = _rec(r, "skills")
+    assert r["skills"]["flat"] == ["Python", "Kubernetes"]
+    assert rec["agreed"] == ["Python"] and rec["added"] == ["Kubernetes"]
+    assert [x["skill"] for x in rec["rejected"]] == ["management"]
+    assert "skills (+1)" in r["metadata"]["ner"]["fields_filled"]
+
+
+def test_ner_contacts_keep_rule_regex_values():
+    r = _mini(_text="Asha Verma\nother@example.com")
+    ner_refiner.NERRefiner(FakeNER([("EMAIL", "other@example.com", 0.99)])).refine(r)
+    rec = _rec(r, "contacts.email")
+    assert r["basic_info"]["contacts"]["email"] == ["asha@example.com"]
+    assert rec["status"] == "disagree" and rec["review"]
+
+
+def test_ner_comparison_records_and_cleanup():
+    fake = FakeNER([("NAME", "JOHN A. SMITH", 0.99), ("COMPANY", "Stripe", 0.96),
+                    ("TITLE", "Senior Software Engineer", 0.95), ("SKILL", "Kafka", 0.99)])
+    r = cv.ResumeParser(ner_refiner.NERRefiner(fake)).parse_text(EN)
+    meta = r["metadata"]["ner"]
+    assert "_text" not in r and "_lines" not in r
+    assert all("_raw" not in e for e in r["experience"] + r["education"])
+    for rec in meta["comparison"]:
+        assert {"field", "rule", "ner", "ner_confidence", "selected", "status", "reason",
+                "review"} <= set(rec)
+        assert rec["status"] in ("agree", "disagree", "rule_only", "ner_only")
+    assert {"label", "text", "start", "end", "score"} <= set(meta["predictions"][0])
+    assert set(meta["agreement"]) == {"agree", "disagree", "rule_only", "ner_only"}
+
+
 def test_ner_failure_keeps_rule_based_result():
     class Broken:
         name = "broken"
@@ -681,3 +800,457 @@ def test_key_responsibilities_label_stays_inside_the_job():
 ])
 def test_role_after_as(title, company, want):
     assert cv._split_as_title(title, company, None)[:3] == want
+
+
+# ----------------------------------------------------------------- line model (MiniLM + BiLSTM)
+import line_model as lm  # noqa: E402
+import line_train as lt  # noqa: E402
+
+LINE_TEXT = """Asha Verma
+asha.verma@example.com | +91 98765 43210
+EXPERIENCE
+Data Analyst
+Acme Analytics Pvt Ltd | Jan 2021 - Present
+- Built weekly sales dashboards in Power BI
+EDUCATION
+B.Tech in Computer Science
+Pune University | 2016 - 2020
+SKILLS
+Python, SQL, Power BI
+"""
+
+
+def _line_doc():
+    res = PARSER.parse_document(cv.Document(cv.lines_from_text(LINE_TEXT)), refine=False)
+    return res, res["_lines"]
+
+
+def test_line_records_follow_the_text_lines():
+    res, doc = _line_doc()
+    assert [r["text"] for r in doc["lines"]] == res["_text"].split("\n")
+    assert "_lines" not in PARSER.parse_text(LINE_TEXT)          # internal, removed by _refine
+
+
+def test_line_features_shape_and_range():
+    _, doc = _line_doc()
+    f = lm.line_features(doc)
+    assert f.shape == (len(doc["lines"]), len(lm.FEATURES))
+    assert f.min() >= 0.0 and f.max() <= 1.0
+    head = lm.FEATURES.index("head_experience")
+    exp_line = [lm.line_text(r) for r in doc["lines"]].index("EXPERIENCE")
+    assert f[exp_line, head] == 1.0
+
+
+def test_auto_label_from_reference():
+    _, doc = _line_doc()
+    gold = {"basic_info": {"name": "Asha Verma", "contacts": {"email": ["asha.verma@example.com"]}},
+            "experience": [{"title": "Data Analyst", "company": "Acme Analytics Pvt Ltd",
+                            "date_range": "Jan 2021 - Present",
+                            "bullets": ["Built weekly sales dashboards in Power BI"]}],
+            "education": [{"institution": "Pune University", "degree": "B.Tech",
+                           "field_of_study": "Computer Science", "date_range": "2016 - 2020"}],
+            "skills": {"flat": ["Python", "SQL", "Power BI"]}}
+    sec, starts, roles, stats = lt.auto_label(doc["lines"], gold)
+    lab = {lm.line_text(r): (lm.SECTIONS[s], b, {lm.ROLES[k] for k in range(len(lm.ROLES)) if ro[k]})
+           for r, s, b, ro in zip(doc["lines"], sec, starts, roles)}
+    assert lab["Asha Verma"][0] == "header" and "name" in lab["Asha Verma"][2]
+    assert lab["EXPERIENCE"] == ("experience", 0.0, {"heading"})
+    assert lab["Data Analyst"][:2] == ("experience", 1.0) and "title" in lab["Data Analyst"][2]
+    assert {"company", "date"} <= lab["Acme Analytics Pvt Ltd Jan 2021 - Present"][2]
+    assert lab["B.Tech in Computer Science"][:2] == ("education", 1.0)
+    assert lab["Python, SQL, Power BI"][0] == "skills"
+    assert stats["entries_found"] == {"experience": 1, "education": 1, "projects": 0}
+
+
+class FakeLineModel:
+    """Stands in for LineModel: labels lines from a {text: (section, start, roles)} table."""
+    name = "fake-line"
+
+    def __init__(self, table):
+        self.table = table
+
+    def predict(self, doc):
+        out = []
+        for r in doc["lines"]:
+            sec, start, roles = self.table.get(lm.line_text(r), ("other", 0.0, ()))
+            out.append({"section": sec, "section_p": 0.95, "start_p": start,
+                        "roles": {k: (0.9 if k in roles else 0.05) for k in lm.ROLES}})
+        return out
+
+
+def test_line_refiner_builds_experience_the_rules_missed():
+    res, _ = _line_doc()
+    res["experience"], res["skills"] = [], {"flat": [], "structured": {}}
+    table = {"Data Analyst": ("experience", 0.9, ("title",)),
+             "Acme Analytics Pvt Ltd Jan 2021 - Present": ("experience", 0.1, ("company", "date")),
+             "Built weekly sales dashboards in Power BI": ("experience", 0.1, ("bullet",)),
+             "Python, SQL, Power BI": ("skills", 0.1, ("skill",))}
+    lm.LineRefiner(FakeLineModel(table)).refine(res)
+    (e,) = res["experience"]
+    assert (e["title"], e["company"], e["start_date"], e["is_current"]) == \
+        ("Data Analyst", "Acme Analytics Pvt Ltd", "2021-01", True)
+    assert e["bullets"] == ["Built weekly sales dashboards in Power BI"]
+    assert res["skills"]["flat"] == ["Python", "SQL", "Power BI"]
+    assert "experience (+1)" in res["metadata"]["line_model"]["fields_filled"]
+
+
+def test_line_refiner_never_overwrites_rules():
+    res, _ = _line_doc()
+    before = json.dumps({k: res[k] for k in ("experience", "education", "skills")}, default=str)
+    table = {"Data Analyst": ("experience", 0.9, ("company",))}
+    lm.LineRefiner(FakeLineModel(table)).refine(res)
+    assert json.dumps({k: res[k] for k in ("experience", "education", "skills")}, default=str) == before
+
+
+def test_line_net_forward_shapes():
+    torch = pytest.importorskip("torch")
+    net = lm.build_net(384, len(lm.FEATURES), hidden=16)
+    sec, st, ro = net(torch.zeros(2, 7, 384), torch.zeros(2, 7, len(lm.FEATURES)), torch.tensor([7, 4]))
+    assert sec.shape == (2, 7, len(lm.SECTIONS)) and st.shape == (2, 7) and ro.shape == (2, 7, len(lm.ROLES))
+
+
+# ----------------------------------------------------------------- heading dictionary / MiniLM / context
+import section_classifier as sc  # noqa: E402
+
+JOURNEY = """RAVI KUMAR
+ravi.kumar@example.com
+
+MY PROFESSIONAL JOURNEY
+TATVA Technologies Pvt Ltd
+AI Engineer                         Nov 2024 - Present
+- Developed CCTV surveillance systems with YOLO
+
+LEARNING HISTORY
+B.Tech in Computer Science, Pune University      2019 - 2023
+"""
+
+
+def _lines(text):
+    return cv.lines_from_text(text)
+
+
+def test_dictionary_heading_finds_sections_the_regex_misses():
+    r = PARSER.parse_text(JOURNEY)
+    assert r["experience"] and (r["experience"][0]["company"] or "").lower().startswith("tatva")
+    assert r["education"] and r["education"][0]["institution"]
+    recs = {x["normalized"]: x for x in r["metadata"]["section_detection"]}
+    j = recs["my professional journey"]
+    assert (j["section"], j["method"], j["decision"]) == ("experience", "dictionary_exact", "assigned")
+    assert j["context_support"] > 0
+
+
+def test_fuzzy_heading_handles_spelling_slips_only():
+    below = _lines("Infosys Ltd\nSoftware Engineer   Jan 2020 - Mar 2022")
+    rec = sc.classify("PROFESIONAL EXPERIANCE", below, use_semantic=False)
+    assert (rec["section"], rec["method"]) == ("experience", "dictionary_fuzzy")
+    rec = sc.classify("Personal Statement Of Faith Here", below, use_semantic=False)
+    assert rec["section"] is None                          # a different phrase is not a typo
+
+
+def test_ambiguous_heading_needs_the_content_to_agree():
+    jobs = _lines("Infosys Ltd\nSoftware Engineer   Jan 2020 - Mar 2022\nTCS Ltd\nAnalyst  2018 - 2019")
+    rec = sc.classify("TRAINING", jobs, use_semantic=False)
+    assert rec["section"] is None and rec["decision"] == "unknown"
+    certs = _lines("AWS Certified Solutions Architect - Udemy course\nAzure Fundamentals certification")
+    rec = sc.classify("TRAINING", certs, use_semantic=False)
+    assert rec["section"] == "certifications" and rec["decision"] == "assigned"
+
+
+def test_exact_heading_with_contradicting_content_is_flagged_not_moved():
+    jobs = _lines("Infosys Ltd\nSoftware Engineer   Jan 2020 - Mar 2022\nTCS Ltd\nAnalyst  2018 - 2019")
+    rec = sc.classify("Interests", jobs, use_semantic=False)
+    assert rec["section"] == "interests" and rec["review"]
+
+
+def test_responsibilities_label_is_never_a_section():
+    assert sc.classify("Key Responsibilities", [], use_semantic=False)["section"] is None
+    assert sc.classify("Roles and Responsibilities", [], use_semantic=False)["section"] is None
+
+
+class FakeEncoder:
+    """Stands in for MiniLM: one axis per section, from a few keywords."""
+    AXES = {"experience": "experience work employment career job journey professional path",
+            "education": "education academic school study learning qualification",
+            "skills": "skills competencies expertise toolbox abilities strengths"}
+
+    def encode(self, texts):
+        import zlib
+        import numpy as np
+        out = []
+        for t in texts:
+            toks = set(t.lower().split())
+            keys = np.array([float(len(toks & set(w.split()))) for w in self.AXES.values()])
+            # every text also gets its own random direction, so unrelated texts are not similar
+            noise = np.random.RandomState(zlib.crc32(t.encode())).randn(256) * 0.02
+            v = np.concatenate([keys, noise]).astype(np.float32)
+            out.append(v / np.linalg.norm(v))
+        return np.array(out, dtype=np.float32)
+
+
+def test_minilm_matches_unseen_headings_with_context():
+    sc.set_semantic(sc.SemanticMatcher(sc.get_dictionary(), FakeEncoder()))
+    try:
+        jobs = _lines("Infosys Ltd\nSoftware Engineer   Jan 2020 - Mar 2022")
+        rec = sc.classify("Where My Work Took Me", jobs)
+        assert (rec["section"], rec["method"]) == ("experience", "minilm")
+        rec = sc.classify("What I Bring", _lines("Hard work and honesty"))
+        assert rec["section"] is None                  # nothing similar enough: unknown
+    finally:
+        sc.set_semantic(None)
+
+
+# ----------------------------------------------------------------- language dictionary (languages.json)
+def _langs(text):
+    return [(x["language"], x["proficiency"]) for x in cv.parse_languages(cv.lines_from_text(text))]
+
+
+def test_language_dictionary_adds_indian_and_world_languages():
+    assert _langs("English, Hindi, Marathi, Konkani, Odia, Tulu, Bhojpuri") == [
+        ("English", None), ("Hindi", None), ("Marathi", None), ("Konkani", None),
+        ("Odia", None), ("Tulu", None), ("Bhojpuri", None)]
+    assert {"konkani", "swahili", "sinhala"} <= cv.LANGUAGE_NAMES
+
+
+def test_multi_word_language_names():
+    assert _langs("American Sign Language (Fluent), Bahasa Indonesia - Basic") == [
+        ("American Sign Language", "Fluent"), ("Bahasa Indonesia", "Basic")]
+
+
+def test_language_levels_written_after_the_name():
+    assert _langs("Hindi - Read, Write, Speak\nMarathi (Speak only)") == [
+        ("Hindi", "Read, Write, Speak"), ("Marathi", "Speak only")]
+
+
+def test_unknown_name_is_not_a_language_because_of_a_level_word():
+    assert _langs("Communication (Good), English (Fluent)") == [("English", "Fluent")]
+
+
+def test_language_names_written_in_other_languages():
+    assert _langs("Deutsch (Muttersprache), Englisch - sehr gut, Français, Inglés, Čeština") == [
+        ("Deutsch", "Muttersprache"), ("Englisch", "sehr gut"), ("Français", None),
+        ("Inglés", None), ("Čeština", None)]
+
+
+# ---------------------------------------------------------------------------
+# resume_tables: structure-preserving table reading
+# ---------------------------------------------------------------------------
+import resume_tables as rt  # noqa: E402
+
+
+def _tbl(rows):
+    return rt.classify(rt.from_rows(rows))
+
+
+def _fields(t):
+    return [r["fields"] for r in t.records]
+
+
+def test_table_header_synonyms_education_grid():
+    t = _tbl([["Qualification", "Board / University", "Year of Passing", "Percentage (%)"],
+              ["B.E. (Computer)", "Pune University", "2018", "72.4%"],
+              ["HSC", "Maharashtra Board", "2014", "81%"]])
+    assert (t.kind, t.section) == ("grid", "education")
+    assert _fields(t)[1] == {"degree": "HSC", "institution": "Maharashtra Board", "year": "2014",
+                             "score": "81%"}
+
+
+def test_table_company_name_is_not_a_header():
+    # "Wipro Technologies" contains the header word "technologies" but is a value
+    t = _tbl([["Company", "Designation", "Duration"],
+              ["Infosys Ltd", "Senior Software Engineer", "Jan 2021 - Present"],
+              ["Wipro Technologies", "Software Engineer", "Jun 2018 - Dec 2020"]])
+    assert (t.kind, t.section) == ("grid", "experience")
+    assert [f["company"] for f in _fields(t)] == ["Infosys Ltd", "Wipro Technologies"]
+
+
+def test_table_key_value_repeated_label_starts_next_record():
+    t = _tbl([["Company", "ABC Pvt Ltd"], ["Role", "Engineer"], ["Duration", "Jan 2020 - Mar 2022"],
+              ["Responsibilities", "Built APIs\nWrote tests"],
+              ["Company", "XYZ Ltd"], ["Role", "Intern"], ["Duration", "2019"]])
+    assert (t.kind, t.section, len(t.records)) == ("kv", "experience", 2)
+    assert _fields(t)[0]["description"] == "Built APIs\nWrote tests"      # multi-line cell kept whole
+    assert _fields(t)[1] == {"company": "XYZ Ltd", "title": "Intern", "dates": "2019"}
+
+
+def test_table_inline_key_value_cells():
+    t = _tbl([["Company: ABC Corp", "Role: Developer"], ["Duration: 2019 - 2021", "Location: Mumbai"]])
+    assert t.kind == "kv"
+    assert _fields(t) == [{"company": "ABC Corp", "title": "Developer", "dates": "2019 - 2021",
+                           "location": "Mumbai"}]
+
+
+def test_table_without_header_inferred_from_content():
+    t = _tbl([["B.Tech Computer Science", "VIT University", "2016 - 2020", "8.4 CGPA"],
+              ["Class XII", "DAV Public School", "2016", "91%"]])
+    assert (t.kind, t.section) == ("headerless", "education")
+    assert t.columns == {0: "degree", 1: "institution", 2: "year", 3: "score"}
+    t = _tbl([["Tata Consultancy Services", "Software Engineer", "2019 - 2022"],
+              ["Accenture Solutions Pvt Ltd", "Analyst", "2017 - 2019"]])
+    assert (t.kind, t.section) == ("headerless", "experience")
+    assert _fields(t)[1]["title"] == "Analyst"
+
+
+def test_table_merged_cell_belongs_to_every_row():
+    c = rt.Cell
+    t = rt.classify(rt.Table([c(0, 0, "Degree"), c(0, 1, "University"), c(0, 2, "Year"),
+                              c(1, 0, "M.Tech"), c(1, 1, "IIT Bombay", row_span=2), c(1, 2, "2020"),
+                              c(2, 0, "B.Tech"), c(2, 2, "2018")], 3, 3))
+    assert [f["institution"] for f in _fields(t)] == ["IIT Bombay", "IIT Bombay"]
+
+
+def test_table_two_header_rows_from_to():
+    t = _tbl([["Organization", "Duration", ""], ["", "From", "To"],
+              ["ABC Ltd", "Jan 2019", "Mar 2021"], ["XYZ Corp", "Apr 2021", "Present"]])
+    e = rt.experience_entry(t.records[0])
+    assert (e["company"], e["start_date"], e["end_date"]) == ("ABC Ltd", "2019-01", "2021-03")
+
+
+def test_table_row_without_key_continues_record():
+    t = _tbl([["Company", "Role", "Responsibilities"],
+              ["ABC Ltd", "Developer", "Built APIs"],
+              ["", "", "Wrote tests"],
+              ["XYZ Ltd", "Tester", "Manual testing"]])
+    assert len(t.records) == 2
+    assert t.records[0]["fields"]["description"] == "Built APIs\nWrote tests"
+
+
+def test_table_title_row_and_plain_tables():
+    t = _tbl([["EDUCATION", "", ""], ["Degree", "Institute", "Year"], ["MBA", "Symbiosis Institute", "2022"]])
+    assert (t.title, t.section, len(t.records)) == ("EDUCATION", "education", 1)
+    assert _tbl([["Python", "Expert"], ["Java", "Intermediate"]]).kind == "plain"
+
+
+def test_table_continued_on_next_page_is_joined():
+    a = rt.from_rows([["Company", "Designation", "Duration"],
+                      ["Infosys Ltd", "Engineer", "2019 - 2021"]], page=1, source="pdfplumber")
+    b = rt.from_rows([["Wipro Ltd", "Analyst", "2017 - 2019"]], page=2, source="pdfplumber")
+    b.text_before = 0                          # nothing between the two tables
+    out = rt.merge_continued([a, b])
+    assert len(out) == 1 and [p for p, _ in out[0].parts] == [1, 2]
+    assert [r["fields"]["company"] for r in out[0].records] == ["Infosys Ltd", "Wipro Ltd"]
+    # text in between (another job's heading): two separate tables
+    b2 = rt.from_rows([["Wipro Ltd", "Analyst", "2017 - 2019"]], page=2, source="pdfplumber")
+    b2.text_before = 3
+    a2 = rt.from_rows([["Company", "Designation", "Duration"],
+                       ["Infosys Ltd", "Engineer", "2019 - 2021"]], page=1, source="pdfplumber")
+    assert len(rt.merge_continued([a2, b2])) == 2
+
+
+def test_table_sources_disagreement_is_flagged():
+    a = rt.from_rows([["Degree", "Year"], ["MBA", "2020"]], source="docling")
+    b = rt.from_rows([["Degree", "Year"], ["MBA", "2021"]], source="pdfplumber")
+    rt.compare_sources([a], [b])
+    assert a.disagreements == [{"row": 1, "col": 1, "docling": "2020", "pdfplumber": "2021"}]
+
+
+class _DCell:
+    def __init__(self, r, c, text, rs=1, cs=1, header=False):
+        self.start_row_offset_idx, self.end_row_offset_idx = r, r + rs
+        self.start_col_offset_idx, self.end_col_offset_idx = c, c + cs
+        self.text, self.column_header, self.bbox = text, header, None
+
+
+def test_table_from_docling_cells_keeps_spans():
+    cells = [_DCell(0, 0, "Degree", header=True), _DCell(0, 1, "University", header=True),
+             _DCell(0, 2, "Year", header=True),
+             _DCell(1, 0, "M.Tech"), _DCell(1, 1, "IIT Bombay", rs=2), _DCell(1, 2, "2020"),
+             _DCell(2, 0, "B.Tech"), _DCell(2, 2, "2018")]
+    item = type("I", (), {"data": type("D", (), {"table_cells": cells, "num_rows": 3, "num_cols": 3})(),
+                          "prov": []})()
+    t = rt.classify(rt.from_docling(item, 1))
+    assert t.kind == "grid" and t.cells[4].row_span == 2
+    assert [f["institution"] for f in _fields(t)] == ["IIT Bombay", "IIT Bombay"]
+
+
+def _docx_with_tables(path):
+    docx = pytest.importorskip("docx")
+    d = docx.Document()
+    d.add_paragraph("SNEHAL PATIL")
+    d.add_paragraph("snehal.patil@example.com | +91 90110 22334")
+
+    def table(rows):
+        t = d.add_table(rows=len(rows), cols=len(rows[0]))
+        for i, r in enumerate(rows):
+            for j, v in enumerate(r):
+                t.cell(i, j).text = v
+    d.add_heading("Education", 2)
+    table([["Qualification", "Institute", "Year", "CGPA / %"],
+           ["MCA", "MIT College", "2020", "8.2 CGPA"],
+           ["B.Sc (Computer Science)", "Fergusson College", "2017", "71%"]])
+    d.add_heading("Professional Experience", 2)
+    table([["Company", "Infosys Limited"], ["Role", "Senior Systems Engineer"],
+           ["Duration", "Aug 2020 - Present"], ["Location", "Pune"],
+           ["Responsibilities", "Developed REST APIs\nWrote unit tests"]])
+    d.add_paragraph("")
+    table([["Company", "Persistent Systems"], ["Role", "Intern"], ["Duration", "Jan 2020 - Jun 2020"],
+           ["Location", "Nagpur"], ["Responsibilities", "Built an internal dashboard"]])
+    d.save(path)
+    return str(path)
+
+
+def test_docx_tables_parse_into_separate_records(tmp_path):
+    r = PARSER.parse(_docx_with_tables(tmp_path / "t.docx"))
+    exp = [(e["company"], e["title"], e["location"], e["start_date"]) for e in r["experience"]]
+    assert exp == [("Infosys Limited", "Senior Systems Engineer", "Pune", "2020-08"),
+                   ("Persistent Systems", "Intern", "Nagpur", "2020-01")]
+    assert r["experience"][0]["bullets"] == ["Developed REST APIs", "Wrote unit tests"]
+    edu = [(e["degree"], e["field_of_study"], e["institution"], e["gpa"]) for e in r["education"]]
+    assert edu == [("MCA", None, "MIT College", "8.2 CGPA"),
+                   ("B.Sc", "Computer Science", "Fergusson College", "71%")]
+    assert [t["kind"] for t in r["metadata"]["tables"]] == ["grid", "kv", "kv"]
+
+
+def test_tables_off_keeps_old_reading(tmp_path, monkeypatch):
+    monkeypatch.setenv("CV_TABLES", "off")
+    r = PARSER.parse(_docx_with_tables(tmp_path / "t.docx"))
+    assert r["metadata"]["tables"] == []
+
+
+def test_name_under_a_heading_found_by_email():
+    # Docling can put the name under the first heading, after a stray skills line
+    text = ("MS OFFICE, EXCEL. STRONG DECISION-MAKING SKILLS\n# SUMMARY\n# Priya Kulkarni\n"
+            "kulkarnipriya25@example.com 9876543210\nHSC from Maharashtra Board in 2016 with 48%.\n"
+            "# EXPERIENCE\nTelecaller, ABC Insurance  Jan 2018 - Dec 2018\n")
+    r = PARSER.parse_text(text)
+    assert r["basic_info"]["name"] == "Priya Kulkarni"
+
+
+def test_name_fallback_needs_the_email():
+    text = ("MS OFFICE, EXCEL.\n# SUMMARY\n# Project Manager\nsomeone123@example.com\n"
+            "# EXPERIENCE\nManager, ABC Ltd  Jan 2018 - Dec 2018\n")
+    assert PARSER.parse_text(text)["basic_info"]["name"] is None
+
+
+def test_phone_on_the_email_line_inside_a_section():
+    text = ("Priya Kulkarni\n# SUMMARY\nkulkarnipriya25@example.com 9930186253\n"
+            "# EXPERIENCE\nTelecaller, ABC Insurance  Jan 2018 - Dec 2018\n")
+    assert PARSER.parse_text(text)["basic_info"]["contacts"]["phone"]
+
+
+def test_name_from_a_name_label_line():
+    text = ("MS OFFICE, EXCEL.\n# EXPERIENCE\nTelecaller, ABC Insurance  Jan 2018 - Dec 2018\n"
+            "# PERSONAL DETAILS\nName : Priya Kulkarni\nNationality : Indian\n")
+    assert PARSER.parse_text(text)["basic_info"]["name"] == "Priya Kulkarni"
+
+
+def test_docling_name_heading_becomes_a_normal_line():
+    lines = cv.lines_from_text("# SUMMARY\n# Priya Kulkarni\nkulkarnipriya25@example.com")
+    cv._unhead_names(lines)
+    assert [l.heading for l in lines] == [True, False, False]
+
+
+def test_cross_fill_fills_only_empty_fields():
+    best = PARSER.parse_text("Priya Kulkarni\npriya@example.com\n# EDUCATION\nB.Sc, Pune University 2017\n")
+    other = PARSER.parse_text("Someone Else\npriya@example.com 9930186253\n# EXPERIENCE\n"
+                              "Telecaller, ABC Insurance  Jan 2018 - Dec 2018\n")
+    filled = cv._cross_fill(best, other)
+    assert best["basic_info"]["name"] == "Priya Kulkarni"          # never overwritten
+    assert "experience" in filled and best["experience"]
+    assert "contacts.phone" in filled
+
+
+def test_ner_pick_prefers_a_valid_name_over_a_confident_skill():
+    import ner_refiner as nr
+    ents = [{"label": "NAME", "text": "MS OFFICE", "start": 0, "end": 9, "score": 0.90},
+            {"label": "NAME", "text": "Shweta Honmurgi", "start": 40, "end": 55, "score": 0.70}]
+    assert nr.NERRefiner._pick(ents, "NAME", None, 5)["text"] == "Shweta Honmurgi"

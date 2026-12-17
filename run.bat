@@ -5,6 +5,8 @@ rem   run.bat llm           with the local language model (first start downloads
 rem   run.bat ner           with the NER model (oksomu/resume-ner, ~260 MB, no LLM)
 rem   run.bat docling       Docling as the primary extractor (Docling -> rules -> NER)
 rem   run.bat ner docling   Docling extraction + NER
+rem   run.bat ner docling line     ... + MiniLM/BiLSTM line model after NER (train: line_train.py)
+rem   run.bat ner docling verify   ... + Qwen verifier last (SmartResume Qwen3-0.6B-v2, offline)
 setlocal
 cd /d "%~dp0"
 
@@ -17,10 +19,14 @@ venv\Scripts\python.exe -c "import fastapi, uvicorn, multipart" 2>nul || venv\Sc
 set WANT_LLM=
 set WANT_NER=
 set WANT_DOCLING=
+set WANT_VERIFY=
+set WANT_LINE=
 for %%A in (%*) do (
   if /i "%%~A"=="llm" set WANT_LLM=1
   if /i "%%~A"=="ner" set WANT_NER=1
   if /i "%%~A"=="docling" set WANT_DOCLING=1
+  if /i "%%~A"=="verify" set WANT_VERIFY=1
+  if /i "%%~A"=="line" set WANT_LINE=1
 )
 
 if defined WANT_NER (
@@ -38,6 +44,16 @@ if defined WANT_DOCLING (
   set CV_DOCLING_PRELOAD=1
   venv\Scripts\python.exe -c "import docling" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-docling.txt || goto :fail
   echo Docling is the primary extractor. The first start downloads its layout/table models.
+)
+
+if defined WANT_LINE (
+  set CV_LINE_MODEL=on
+  echo Line model enabled: MiniLM + BiLSTM after NER ^(models\line_tagger.pt^).
+)
+
+if defined WANT_VERIFY (
+  set CV_VERIFY=on
+  echo Qwen verifier enabled: runs last and corrects the JSON. Loading takes about 15 s.
 )
 
 if not defined PORT set PORT=8000

@@ -35,7 +35,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Optional, Tuple
 
 logger = logging.getLogger("cvparsing.docling")
 
@@ -212,15 +212,30 @@ def _table_text(rows: List[List[str]]) -> List[str]:
     return ["\t".join(r) for r in rows]
 
 
-def docling_to_text(ddoc: Any) -> str:
-    """Flatten a DoclingDocument into markdown-like text for cvparsing.lines_from_text."""
+_TABLE_SLOT = "TABLESLOT{}X"
+
+
+def docling_to_text(ddoc: Any, slots: Optional[List[Any]] = None) -> str:
+    """Flatten a DoclingDocument into markdown-like text for cvparsing.lines_from_text.
+
+    With ``slots`` (a list), a table that resume_tables reads as records is not flattened:
+    the table goes to ``slots`` and its place in the text gets a placeholder line."""
     out: List[str] = []
+    since_table = 0                                      # text items since the last table
     for item, _level in ddoc.iterate_items():
         label = _label(item)
         page = 1
         prov = getattr(item, "prov", None) or []
         if prov:
             page = getattr(prov[0], "page_no", 1) or 1
+        if label == "table" and slots is not None:
+            t = _structured(item, page)
+            if t is not None:
+                t.text_before = since_table
+                out += ["", _TABLE_SLOT.format(len(slots)), ""]
+                slots.append(t)
+                since_table = 0
+                continue
         if label == "table":
             rows = _table_rows(item)
             if rows:
@@ -235,6 +250,7 @@ def docling_to_text(ddoc: Any) -> str:
             continue                                     # running header on later pages
         if _PAGE_NO.fullmatch(text):
             continue
+        since_table += 1
         if label == "section_header":
             out.append("")
             out.append("# " + text)
@@ -253,10 +269,81 @@ def extract(path: str, links: Optional[List[str]] = None) -> Any:
     with _lock:
         res = _get_converter().convert(path)
     ddoc = res.document
-    text = docling_to_text(ddoc)
+    lines, tables = docling_to_lines(ddoc)
+    if tables and Path(path).suffix.lower() == ".pdf":
+        _check_with_pdfplumber(path, tables)
     try:
         pages = len(ddoc.pages) or None
     except Exception:  # noqa: BLE001
         pages = None
-    return cvparsing.Document(cvparsing.lines_from_text(text), list(links or []), False,
-                              {"backend": "docling", "pages": pages, "columns_per_page": []})
+    return cvparsing.Document(lines, list(links or []), False,
+                              {"backend": "docling", "pages": pages, "columns_per_page": [],
+                               "tables": [t.debug() for t in tables]})
+
+
+def _check_with_pdfplumber(path: str, tables: List[Any]) -> None:
+    """Read the pages holding Docling's data tables with pdfplumber too; cells the two
+    read differently go to the table's ``disagreements`` (metadata.tables)."""
+    try:
+        import pdfplumber
+        import resume_tables as rt
+        pages = sorted({p for t in tables for p, _ in t.parts})
+        with pdfplumber.open(path) as pdf:
+            other = [t for p in pages if 0 < p <= len(pdf.pages)
+                     for t in rt.from_pdfplumber(pdf.pages[p - 1], p - 1)]
+        if other:
+            rt.compare_sources(tables, other)
+    except Exception as exc:  # noqa: BLE001 - only a cross-check
+        logger.debug("pdfplumber cross-check failed: %s", exc)
+
+
+def _structured(item: Any, page: int) -> Any:
+    """Docling table -> classified resume_tables.Table, or None (read as rows of text)."""
+    import cvparsing
+    if not cvparsing._tables_on() or getattr(getattr(item, "data", None), "table_cells", None) is None:
+        return None
+    try:
+        import resume_tables as rt
+        t = rt.from_docling(item, page)
+        t.item = item                    # plain tables are read from Docling's own grid
+        return t
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("docling table not structured: %s", exc)
+        return None
+
+
+def docling_to_lines(ddoc: Any) -> Tuple[List[Any], List[Any]]:
+    """DoclingDocument -> (cvparsing Lines, data tables). Tables holding resume records
+    (grid / headerless / key-value, joined over pages) become one Line per record;
+    every other table is read as text, as before."""
+    import cvparsing
+    import resume_tables as rt
+
+    slots: List[Any] = []
+    text = docling_to_text(ddoc, slots)
+    merged = rt.merge_continued(slots) if slots else []
+    keep = {id(t): t for t in merged}
+    # a slot whose table was joined to the one before it simply disappears
+    lines: List[Any] = []
+    data: List[Any] = []
+    for l in cvparsing.lines_from_text(text):
+        m = re.fullmatch(_TABLE_SLOT.format(r"(\d+)"), l.text.strip())
+        if not m:
+            lines.append(l)
+            continue
+        t = slots[int(m.group(1))]
+        if id(t) not in keep:
+            continue
+        if t.kind in rt.DATA_KINDS and (t.records or t.title):
+            t.tid = f"docling-t{len(data) + 1}"
+            data.append(t)
+            recs = cvparsing._table_record_lines(t)
+        else:
+            recs = cvparsing.lines_from_text(
+                "\n".join(_table_text(_table_rows(t.item))))  # as before
+        for k, rl in enumerate(recs):
+            rl.top, rl.bottom = l.top + k * 0.01, l.bottom + k * 0.01
+            rl.blank_before = k == 0
+        lines.extend(recs)
+    return lines, data
+

@@ -57,21 +57,34 @@ def user_id_of(path: Path) -> str:
 class LocalParser:
     """Parser + NER loaded once in this process."""
 
-    def __init__(self, use_ner: bool, extractor: str) -> None:
+    def __init__(self, use_ner: bool, extractor: str, verify: bool = False,
+                 line: bool = False) -> None:
         import cvparsing
         from cv_insights import analyze
         self.analyze = analyze
-        self.parser = cvparsing.ResumeParser(extractor=extractor)
+        refiners = []
         if use_ner:
             try:
                 import ner_refiner as nr
                 print("Loading NER model...")
-                self.parser = cvparsing.ResumeParser(nr.NERRefiner(nr.NERModel()), extractor=extractor)
+                refiners.append(nr.NERRefiner(nr.NERModel()))
                 print("NER: on")
             except Exception as exc:  # noqa: BLE001 - rules-only still works
                 print(f"NER could not load ({exc}); continuing with rules only")
         else:
             print("NER: off (rules only)")
+        if line:
+            import line_model
+            print("Loading line model (MiniLM + BiLSTM)...")
+            refiners.append(line_model.LineRefiner(line_model.LineModel()))
+            print("Line model: on")
+        if verify:
+            import qwen_verifier
+            print("Loading Qwen verifier (runs last)...")
+            v = qwen_verifier._build()
+            refiners.append(v)
+            print(f"Verifier: {v.model.name} on {v.model.device}, mode {v.mode}, prompt {v.style}")
+        self.parser = cvparsing.ResumeParser(refiners or None, extractor=extractor)
 
     def __call__(self, path: Path) -> dict:
         result = self.parser.parse(str(path))
@@ -118,7 +131,7 @@ def main() -> int:
     ap.add_argument("--input", default=str(HERE / "assets"), help="folder with resumes (searched recursively)")
     ap.add_argument("--output", default=None,
                     help="folder for JSON files (default: a new runs/<date_time>_... folder)")
-    ap.add_argument("--extractor", choices=("docling", "native", "auto"), default=None,
+    ap.add_argument("--extractor", choices=("docling", "native", "auto", "layout"), default=None,
                     help="extraction layer (default: docling if installed, else native)")
     ap.add_argument("--limit", type=int, default=0, help="only the first N resumes (0 = all)")
     ap.add_argument("--start", type=int, default=1, help="start at resume number N (1-based)")
@@ -126,6 +139,10 @@ def main() -> int:
     ap.add_argument("--url", default="http://127.0.0.1:8000", help="server address for --api")
     ap.add_argument("--no-ner", action="store_true", help="skip the NER model")
     ap.add_argument("--force", action="store_true", help="re-parse files that already have a JSON")
+    ap.add_argument("--verify", action="store_true",
+                    help="run the Qwen verifier last (qwen_verifier.py; local mode only)")
+    ap.add_argument("--line", action="store_true",
+                    help="run the MiniLM + BiLSTM line model after NER (line_model.py; local mode only)")
     ap.add_argument("--testing", action="store_true",
                     help="write to runs/testing and replace the JSON of the same user_id")
     ap.add_argument("--match-llm", nargs="?", const=str(ROOT / "LLM_Eval" / "llm_json"), default=None,
@@ -139,7 +156,8 @@ def main() -> int:
     import cvparsing
     import docling_extractor
     extractor = args.extractor or docling_extractor.mode()
-    ner_tag = "rules" if args.no_ner else "ner"
+    ner_tag = ("rules" if args.no_ner else "ner") + ("_line" if args.line else "") \
+        + ("_verify" if args.verify else "")
     src = Path(args.input)
     if args.output:
         out = Path(args.output)
@@ -150,7 +168,7 @@ def main() -> int:
     print(f"Extractor: {extractor}")
     with open(out / "_run_info.json", "w", encoding="utf-8") as fh:
         json.dump({"parser_version": cvparsing.PARSER_VERSION, "extractor": extractor,
-                   "ner": not args.no_ner, "mode": "api" if args.api else "local",
+                   "ner": not args.no_ner, "verify": args.verify, "mode": "api" if args.api else "local",
                    "started": time.strftime("%Y-%m-%d %H:%M:%S"),
                    "input": str(src)}, fh, indent=2)
 
@@ -176,7 +194,7 @@ def main() -> int:
             print(f"Warning: same user_id {k} for {', '.join(v)} (last one wins)")
 
     parse = (ApiParser(args.url, not args.no_ner, extractor) if args.api
-             else LocalParser(not args.no_ner, extractor))
+             else LocalParser(not args.no_ner, extractor, args.verify, args.line))
     total, ok, skipped, failed = len(files), 0, 0, 0
     rows, errors = [], []
     started = time.time()
@@ -214,7 +232,11 @@ def main() -> int:
                 "seconds": secs, "error": "",
             })
             ok += 1
-            print(f"{tag}  OK  {secs}s")
+            v = result["metadata"].get("verifier")
+            qwen = (f"  | qwen: fixed {v.get('corrected')}, confirmed {v.get('confirmed')}, "
+                    f"review {len(v.get('review') or [])}"
+                    + (f", errors {len(v['errors'])}" if v.get("errors") else "")) if v else ""
+            print(f"{tag}  OK  {secs}s{qwen}")
         except KeyboardInterrupt:
             print("\nStopped by user; finished files are kept.")
             break

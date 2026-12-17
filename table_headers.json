@@ -1,0 +1,100 @@
+{
+  "_about": [
+    "Column headers and key-value labels of resume tables, used by resume_tables.py.",
+    "sections -> field -> the names resumes use for it. Edit freely: no code change needed.",
+    "Matching ignores case, accents, punctuation and '(%)'-style notes. A name shared by",
+    "several sections ('year', 'duration') is settled by the other columns of the same table.",
+    "'starts_record': the field whose second appearance starts a new record in key-value tables."
+  ],
+  "sections": {
+    "education": {
+      "starts_record": ["degree", "institution"],
+      "fields": {
+        "degree": ["degree", "qualification", "qualifications", "course", "course name", "programme",
+                   "program", "standard", "std", "class", "exam", "examination", "examination passed",
+                   "exam passed", "degree diploma", "education", "educational qualification",
+                   "academic qualification", "level", "certificate degree"],
+        "field": ["specialization", "specialisation", "stream", "branch", "major", "discipline",
+                  "subject", "subjects", "field", "field of study"],
+        "institution": ["institution", "institute", "name of institute", "name of institution",
+                        "college", "school", "university", "board", "board university",
+                        "university board", "board of education", "college university",
+                        "school college", "name of college", "name of school", "name of university",
+                        "affiliating university", "college name", "school name", "university name"],
+        "year": ["year", "year of passing", "passing year", "year of completion", "passout year",
+                 "pass out year", "batch", "session", "academic year", "completion year",
+                 "graduation year", "year of graduation", "month year", "date",
+                 "yop", "y o p", "pass year", "passing"],
+        "score": ["percentage", "percent", "marks", "marks obtained", "grade", "grades", "cgpa",
+                  "gpa", "sgpa", "cpi", "score", "result", "results", "aggregate", "division",
+                  "class obtained", "percentage cgpa", "cgpa percentage", "marks percentage",
+                  "performance"],
+        "location": ["location", "city", "place"]
+      }
+    },
+    "experience": {
+      "starts_record": ["company"],
+      "fields": {
+        "company": ["company", "company name", "name of company", "name of the company",
+                    "organization", "organisation", "organization name", "organisation name",
+                    "name of organization", "name of organisation", "employer", "employer name",
+                    "firm", "client", "previous employer", "current employer"],
+        "title": ["role", "designation", "position", "position held", "job title", "title", "post",
+                  "profile", "job role", "job profile", "role designation", "designation role"],
+        "dates": ["duration", "period", "tenure", "dates", "date", "time period", "work period",
+                  "working period", "employment period", "from to", "years", "year", "timeline"],
+        "start": ["from", "start date", "start", "joining date", "date of joining", "since"],
+        "end": ["to", "end date", "end", "till", "until", "relieving date", "date of leaving"],
+        "location": ["location", "place", "city", "work location", "job location", "base location"],
+        "description": ["responsibilities", "key responsibilities", "roles and responsibilities",
+                        "role and responsibilities", "job responsibilities", "description",
+                        "job description", "work description", "duties", "achievements",
+                        "key achievements", "work profile", "details", "summary", "kra", "kras",
+                        "nature of work", "job details", "activities"],
+        "employment_type": ["employment type", "type", "job type", "nature of employment"]
+      }
+    },
+    "projects": {
+      "starts_record": ["name"],
+      "fields": {
+        "name": ["project", "project name", "project title", "name of project", "title of project"],
+        "client": ["client", "client name", "customer"],
+        "role": ["role", "my role", "role in project", "position"],
+        "technologies": ["technologies", "technology", "technology used", "technologies used",
+                         "tools", "tools used", "tech stack", "environment", "platform",
+                         "software", "skills used", "languages"],
+        "dates": ["duration", "period", "date", "dates", "timeline", "year"],
+        "team_size": ["team size", "team"],
+        "description": ["description", "project description", "details", "summary",
+                        "responsibilities", "contribution", "contributions", "outcome", "objective"]
+      }
+    },
+    "certifications": {
+      "starts_record": ["name"],
+      "fields": {
+        "name": ["certification", "certificate", "certification name", "certificate name", "course",
+                 "course name", "training", "program", "programme", "name of certification"],
+        "issuer": ["issuer", "issued by", "issuing organization", "issuing organisation",
+                   "organization", "organisation", "institute", "provider", "platform", "authority",
+                   "conducted by"],
+        "date": ["date", "year", "issue date", "completion date", "valid till", "validity",
+                 "duration"]
+      }
+    },
+    "contact": {
+      "starts_record": [],
+      "fields": {
+        "name": ["name", "full name", "candidate name"],
+        "email": ["email", "e mail", "email id", "e mail id", "mail id", "mail"],
+        "phone": ["phone", "mobile", "mobile no", "mobile number", "contact", "contact no",
+                  "contact number", "phone no", "phone number", "telephone", "cell"],
+        "address": ["address", "permanent address", "current address", "present address",
+                    "correspondence address", "residential address", "postal address"],
+        "dob": ["date of birth", "dob", "birth date", "d o b"],
+        "other": ["nationality", "gender", "sex", "marital status", "father's name",
+                  "fathers name", "mother's name", "religion", "passport", "passport no",
+                  "languages known", "hobbies", "linkedin", "github", "website", "pan", "category"]
+      }
+    }
+  }
+}

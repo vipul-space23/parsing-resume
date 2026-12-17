@@ -9,23 +9,27 @@ file → **extract** (Docling first when installed: `ResumeParser.parse` + `docl
 native §5/§6 only if Docling fails or finds no entries; `CV_EXTRACTOR=native|auto|docling`) → **lines** (§4) → **sections** (§8) → **entries** (§9) → **fields**
 → `ResumeParser.parse_document` builds JSON → `_refine` runs refiners (**NER**, then optional LLM)
 → `cv_insights.analyze` (score, timeline) → `app.py` `/parse` → `ui/index.html`.
-Rules are in charge; NER only fills empty/undecided fields, never overwrites.
+Rules are in charge. NER runs on every resume and every field is compared (agree / rule_only /
+ner_only / disagree); NER replaces a rule value only with evidence (rule value fails validation,
+NER value is the fuller/cleaner form, title-company swap) — never on confidence alone.
 
 ## Where to look (symptom → function)
 | Problem | Look at (cvparsing.py unless noted) |
 |---|---|
 | Scan / image / OCR text, junk symbols | `_ocr_pages` (§5, Tesseract), `_OCR_BULLETS` |
 | PDF columns / reading order | `_build_lines`, `_find_gutter`, `_layout_region`, `_apply_grids` |
+| Tables (grid / key-value / headerless / merged / multi-page) | `resume_tables.py`: `classify`, `_grid_records`, `_kv_records`, `merge_continued`, `cell_type`, `*_entry`; synonyms `table_headers.json`; hooks in cvparsing `_structured_table`, `_pdf_tables`, `_place_tables`, `extract_docx.table_lines`, `_table_entries` (in `parse_document`), Docling `docling_to_lines`; debug `metadata.tables`; `CV_TABLES=off` = old reading |
 | DOCX / RTF / ODT / HTML | `extract_docx`, `_rtf_to_text`, `_odt_to_text`, `_html_to_text`, `extract_document` |
-| Heading not detected as section | `classify_heading`, `_norm_heading`, `split_sections` (§8) |
+| Heading not detected as section | `classify_heading` (regex, first), then `section_classifier.py` (`section_headings.json` dictionary exact/fuzzy → MiniLM → `context_support` → `classify`), hooks (A)(B)(C) in `split_sections`; debug: `metadata.section_detection` |
 | Jobs merged / split wrongly | `segment_entries`, `_leader_starts`, `_anchor_starts` (§9) |
 | Title vs company wrong | `_split_title_company`, `_title_score`, `_org_score`, `parse_header_cells`, `parse_experience` |
 | Location wrong | `parse_location`, `peel_trailing_location`, `extract_location` (§7) |
 | Email / phone / links | `extract_contacts`, `_find_phones`, `find_urls` |
 | Dates | `find_dates`, `DateSpan`, `_parse_single` (§2) |
 | Education fields | `parse_education`, `_parse_edu_flat`, `_degree_and_field`, `find_degree` |
-| Skills / languages / certs | `parse_skills`, `build_skills`, `_clean_skill`, `parse_languages`, `parse_certifications` |
-| Name / headline | `extract_name`, `_name_shape`, `extract_headline` (§11) |
+| Skills / languages / certs | `parse_skills`, `build_skills`, `_clean_skill`, `parse_languages` (+ `languages.json`: names, multi-word names, level words → `_load_languages`, `_LANG_PHRASE_RX`, `_only_levels`), `parse_certifications` |
+| Name / headline | `extract_name` (preamble → `Name:` label → email-matched name on page 1), `_unhead_names`, `_name_shape`, `extract_headline` (§11) |
+| Docling order wrong (fields under wrong heading) | `ResumeParser.parse` docling branch: native parse too, `_quality`, `_cross_fill` → `metadata.extraction.scores/filled_from_other`; `CV_CROSSCHECK=off` = Docling only |
 | Result JSON shape, refiner hook | `ResumeParser.parse_document` (end), `ResumeParser._refine` (§12) |
 | CLI flags (`--ner`, `--llm`) | `main` (§13) |
 
@@ -36,17 +40,36 @@ Sections in cvparsing.py are marked `# N. Title` (grep `^# [0-9]`): 1 text helpe
 ## Other files
 - `ner_refiner.py` – NER (oksomu/resume-ner, ONNX via onnxruntime, no torch/LLM).
   `NERModel.entities` (chunking, span merge, fragment filter), `_clean_span`, `_part_of_phrase`,
-  `NERRefiner.refine` (fill rules: basic info → entries incl. "X - Y" split + place-is-not-company
-  guard → education → skills ≥0.90 into `Detected (NER)` → certs/langs). Env: `CV_NER*`.
+  `NERRefiner.refine` → `_decide` (cases A–D) with `validate` (per-field checks), `_evidence`,
+  `_date_ok`, `_skill_ok`; `_compare_job` (swap, "X - Y" split, title/company/dates),
+  `_compare_school`, `_compare_skills`, `_compare_contacts`, `_compare_items`. Output:
+  `metadata.ner.comparison` (rule, ner, confidence, selected, status, reason, review, evidence),
+  `fields_filled`, `fields_changed`, `review`, `agreement`, `predictions`. Env: `CV_NER*`.
   Gets full text via internal `result["_text"]` (cells joined by ` | `), removed in `_refine`.
+- `line_model.py` – line model after NER (off unless `CV_LINE_MODEL=on` / `run.bat line` /
+  `batch_parse.py --line`): MiniLM line embeddings (frozen, via transformers) + `line_features`
+  (layout + regex) → BiLSTM → heads: section / entry start / roles. `LineRefiner` fills only
+  empty fields. Reads internal `result["_lines"]` (`cvparsing.line_records`), removed in `_refine`.
+  Training: `line_train.py build|train|eval|show` (weak labels `auto_label` from Gemini JSON →
+  `models/line_data/`, weights `models/line_tagger.pt`; `models/` is gitignored). LLM/Qwen: keep off.
 - `app.py` – FastAPI: `_load_ner`, `_load_llm`, `/health`, `/parse?ner=0&llm=0`.
 - `ui/index.html` – single file; NER checkbox `#ner`, “About this result” block, `init()` reads `/health`.
 - `llm_refiner.py` – optional Qwen LLM refiner (off; user does NOT want LLM).
-- `cv_insights.py` – `analyze` → score/career/skills/bullets. `docling_extractor.py` – primary extractor when installed (`mode`, `extract`, `pdf_links`, `docling_to_text`). Tests pin `CV_EXTRACTOR=native`.
+- `resume_tables.py` – tables keep their structure: adapters (Docling `table_cells`, python-docx merges,
+  pdfplumber ruled cells) → `Table`/`Cell` (row, col, spans, bbox, header) → `classify` (title row,
+  grid with synonym header, kv label/value or "Label: value" cells, headerless by `cell_type`, layout,
+  plain) → records → one `Line` per record with `Line.table`; `_table_entries` builds entries with
+  `experience_entry`/`education_entry`/`project_entry`/`certification_entry` (same JSON keys).
+  Layout / plain tables are read exactly as before.
+- `cv_insights.py` – `analyze` → score/career/skills/bullets. `docling_extractor.py` – primary extractor when installed (`mode`, `extract`, `pdf_links`, `docling_to_text`, `docling_to_lines`). Tests pin `CV_EXTRACTOR=native`.
 - `tests/test_parser.py` – NER tests at the end use `FakeNER` (no model download).
 - Evaluation loop: `automation_json_script/batch_parse.py` (parser → `runs/<date>_…/`),
   `LLM_Eval/llm_generate.py` (Gemini reference → `LLM_Eval/llm_json/`),
   `compare_ui/compare_app.py` (page :8200, ours vs LLM). **Read `compare_ui/HANDOFF.md` first.**
+  `compare_ui/smart_compare.py` (Hungarian + per-field P/R/F1, CLI). `batch_parse.py --testing --match-llm`.
+- SmartResume track (Alibaba, Apache-2.0): `layout_parser.py` (Part I, `CV_EXTRACTOR=layout`,
+  `CV_LAYOUT_MODEL=yolo|docling|none`), `automation_json_script/run_smartresume.py` (runs in the
+  separate `..\SmartResume\srvenv`), `automation_json_script/smartresume_convert.py` (their JSON → ours).
 
 ## Environment (Windows, PowerShell)
 - Project env is **`venv`** (not `.venv`). Always `venv\Scripts\python.exe ...`.

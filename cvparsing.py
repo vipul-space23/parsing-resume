@@ -471,6 +471,31 @@ arabe neerlandais turc grec hebreu tunisien
 ingles español frances aleman italiano portugues deutsch englisch franzosisch spanisch
 italienisch arabisch inglese francese spagnolo tedesco
 """.split()}
+
+
+def _load_languages() -> Tuple[List[str], List[str]]:
+    """languages.json (editable): more names / spellings, multi-word names and level
+    words, added to the built-in list. -> (multi-word names, extra level words)."""
+    try:
+        data = json.loads(Path(__file__).with_name("languages.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.debug("languages.json not loaded: %s", exc)
+        return [], []
+    names = [n for canon, aliases in data.get("languages", {}).items() for n in [canon, *aliases]]
+    multi = list(data.get("multi_word", []))
+    LANGUAGE_NAMES.update(fold(n).strip() for n in names + multi if n.strip())
+    phrases = sorted({n for n in names + multi if len(n.split()) >= 2}, key=len, reverse=True)
+    return phrases, [fold(x).strip() for x in data.get("proficiency_levels", []) if x.strip()]
+
+
+_LANG_PHRASES, _LANG_LEVELS = _load_languages()
+# "American Sign Language (fluent)": a known name of 2+ words at the start of an item
+_LANG_PHRASE_RX = re.compile(
+    r"^(" + "|".join(re.escape(p) for p in _LANG_PHRASES) + r")\b\s*(?:[(:\-,]+\s*(.*?)\)?)?$",
+    re.I) if _LANG_PHRASES else None
+_LANG_LEVEL_RX = re.compile(
+    r"\b(?:" + "|".join(re.escape(x) for x in sorted(_LANG_LEVELS, key=len, reverse=True)) + r")\b"
+) if _LANG_LEVELS else None
 LEVEL_RX = re.compile(
     r"\b(native|mother\s+tongue|bilingual|fluent|proficient|professional(?:\s+working)?"
     r"(?:\s+proficiency)?|full\s+professional(?:\s+proficiency)?|limited\s+working"
@@ -789,6 +814,7 @@ class Line:
     blank_before: bool = False
     pitch: float = 0.0            # distance to the previous line's top
     segs: list = field(default_factory=list, repr=False)
+    table: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)  # resume_tables record
     _dates: Optional[List[DateSpan]] = field(default=None, repr=False, compare=False)
 
     @property
@@ -1311,10 +1337,74 @@ def _assemble_pages(pages: List[Tuple[List[_W], list, float]]) -> Tuple[List[Lin
     return lines, ncols
 
 
+# --- tables (resume_tables.py keeps their structure; CV_TABLES=off disables it) -----------
+def _tables_on() -> bool:
+    return os.environ.get("CV_TABLES", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+def _structured_table(build) -> Optional[Any]:
+    """build(resume_tables) -> Table; the classified table when it holds resume records
+    (grid / headerless / key-value), else None (layout and plain tables are read as before)."""
+    if not _tables_on():
+        return None
+    try:
+        import resume_tables as rt
+        t = rt.classify(build(rt))
+    except Exception as exc:  # noqa: BLE001 - a table we cannot read is read as before
+        logger.debug("table module failed: %s", exc)
+        return None
+    return t if t.kind in rt.DATA_KINDS and (t.records or t.title) else None
+
+
+def _table_record_lines(t: Any) -> List[Line]:
+    import resume_tables as rt
+    return rt.to_lines(t)
+
+
+def _pdf_tables(pdf) -> List[Any]:
+    """Ruled data tables of a native PDF (pdfplumber cell boxes), continued tables joined."""
+    if not _tables_on():
+        return []
+    try:
+        import resume_tables as rt
+        found = [t for i, page in enumerate(pdf.pages) for t in rt.from_pdfplumber(page, i)]
+        return [t for t in rt.merge_continued(found) if t.kind in rt.DATA_KINDS and t.records]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("pdf table detection failed: %s", exc)
+        return []
+
+
+def _in_box(w: _W, box) -> bool:
+    cx, cy = (w.x0 + w.x1) / 2, (w.top + w.bottom) / 2
+    return box[0] - 1 <= cx <= box[2] + 1 and box[1] - 1 <= cy <= box[3] + 1
+
+
+def _place_tables(lines: List[Line], tables: List[Any]) -> List[Line]:
+    """Put each table's record lines where the table stood: before the first line of the
+    same page below the table's top that overlaps it horizontally."""
+    for t in tables:
+        page = t.page - 1
+        x0, top, x1, _b = t.bbox
+        rec_lines = _table_record_lines(t)
+        at = next((i for i, l in enumerate(lines) if l.page == page and l.top >= top - 1
+                   and l.x0 < x1 and l.x1 > x0), None)
+        if at is None:
+            at = max((i + 1 for i, l in enumerate(lines) if l.page <= page), default=len(lines))
+        ref = lines[at] if at < len(lines) else (lines[-1] if lines else None)
+        for k, rl in enumerate(rec_lines):
+            rl.page, rl.top, rl.bottom = page, top + k * 0.01, top + k * 0.01
+            rl.x0, rl.x1 = x0, x1
+            rl.col = ref.col if ref is not None else 0
+            rl.size = ref.size if ref is not None else 0.0
+            rl.blank_before = k == 0
+        lines[at:at] = rec_lines
+    return lines
+
+
 def extract_pdf(path: str) -> Document:
     import pdfplumber
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
-    pages, links = [], []
+    pages, links, tables = [], [], []
     with pdfplumber.open(path) as pdf:
         for page in pdf.pages:
             words, marks = _pdf_words(page)
@@ -1323,13 +1413,22 @@ def extract_pdf(path: str) -> Document:
                 links += [h["uri"] for h in page.hyperlinks if h.get("uri")]
             except Exception:  # noqa: BLE001
                 pass
-    backend, styled = "pdfplumber", True
-    if sum(len(w.text) for p in pages for w in p[0]) < 80:
-        pages = _ocr_pages(path)               # scanned document
-        backend, styled = "tesseract-ocr", False
+        backend, styled = "pdfplumber", True
+        if sum(len(w.text) for p in pages for w in p[0]) < 80:
+            pages = _ocr_pages(path)               # scanned document
+            backend, styled = "tesseract-ocr", False
+        else:
+            tables = _pdf_tables(pdf)
+    for t in tables:                           # the table's words become its records
+        for pno, box in t.parts:
+            if box is not None and 0 < pno <= len(pages):
+                words, marks, h = pages[pno - 1]
+                pages[pno - 1] = ([w for w in words if not _in_box(w, box)], marks, h)
     lines, ncols = _assemble_pages(pages)
+    lines = _place_tables(lines, tables)
     return Document(lines, links, styled, {"backend": backend, "pages": len(pages),
-                                           "columns_per_page": ncols})
+                                           "columns_per_page": ncols,
+                                           "tables": [t.debug() for t in tables]})
 
 
 _OCR_BULLETS = {"e", "¢", "«", "»", "©", "®", "°", "o", "*", "+", "-", ">", ".", "=", "~", "■", "□"}
@@ -1484,8 +1583,18 @@ def extract_docx(path: str) -> Document:
 
     streams: Dict[int, List[Line]] = {0: []}
     next_col = [1]
+    docx_tables: List[Any] = []
+
+    def cell_text(c) -> str:
+        return "\n".join((p.text or "").strip() for p in cell_paragraphs(c) if (p.text or "").strip())
 
     def table_lines(tbl) -> None:
+        t = _structured_table(lambda rt: rt.from_docx(tbl, cell_text))
+        if t is not None:                       # a data table: one line per record
+            t.tid = f"python-docx-t{len(docx_tables) + 1}"
+            docx_tables.append(t)
+            streams[0].extend(_table_record_lines(t))
+            return
         grid: List[List[Any]] = []
         for row in tbl.rows:
             seen, cells = set(), []
@@ -1549,7 +1658,8 @@ def extract_docx(path: str) -> Document:
     links = [rel.target_ref for rel in d.part.rels.values()
              if "hyperlink" in rel.reltype and isinstance(rel.target_ref, str)]
     return Document(lines, links, True, {"backend": "python-docx", "pages": None,
-                                         "columns_per_page": [len(streams)]})
+                                         "columns_per_page": [len(streams)],
+                                         "tables": [t.debug() for t in docx_tables]})
 
 
 def _rtf_to_text(rtf: str) -> str:
@@ -1804,7 +1914,8 @@ def extract_contacts(zone_lines: List[Line], all_text: str, links: List[str]) ->
     phones: List[str] = []
     seen = set()
     zone_text = [l.flat for l in zone_lines]
-    labelled = [ln for ln in all_text.split("\n") if _PHONE_LABEL_RX.search(ln)]
+    # a labelled phone, or one printed on the email's line, wherever that line ended up
+    labelled = [ln for ln in all_text.split("\n") if _PHONE_LABEL_RX.search(ln) or EMAIL_RX.search(ln)]
     for chunk in zone_text + labelled:
         for cell in chunk.split(TAB):
             for p in _find_phones(cell):
@@ -1925,8 +2036,75 @@ def _strength(l: Line, label: Optional[str] = None) -> float:
 _INLINE_HEAD_RX = re.compile(r"^(?P<label>[^:\t]{2,40}?)\s*(?::|\s-\s|\t)\s*(?P<rest>\S.*)$")
 
 
+def _heading_shaped(l: Line, styled: bool) -> bool:
+    """A line that could be a section heading by its shape alone (short, emphasised, no
+    dates / digits / sentence end). Used before asking the heading dictionary."""
+    t = l.flat
+    if l.marker or len(l.cells) != 1 or not 1 <= l.nwords <= 6 or l.dates or len(t) > 50:
+        return False
+    if re.search(r"\d", t) or t.endswith((".", ",", ";")) or EMAIL_RX.search(t) or find_urls(t):
+        return False
+    return bool(l.heading or l.label or is_caps(t) or t.rstrip().endswith(":")
+                or (styled and (l.lead_bold or l.bold))
+                or (not styled and l.blank_before and t[:1].isupper() and l.nwords <= 4))
+
+
+def _not_a_name_line(t: str) -> bool:
+    """MiniLM is only asked about lines that do not look like a company, title, school,
+    degree or place: those are entry lines, however much they resemble a heading."""
+    return not (_org_score(t) or _title_score(t) or has_institution(t) or find_degree(t)
+                or parse_location(t, allow_single=True))
+
+
+def _section_classifier():
+    """section_classifier.py (dictionary + MiniLM + context); None if it is missing."""
+    try:
+        import section_classifier
+        section_classifier.get_dictionary()
+        return section_classifier
+    except Exception as exc:  # noqa: BLE001 - the regex headings still work alone
+        logger.debug("section classifier unavailable: %s", exc)
+        return None
+
+
+def _detection_record(sc, rec: Optional[Dict[str, Any]], title: str, kind: str,
+                      body: List[Line], inline: bool) -> Dict[str, Any]:
+    """The debug record of one heading used for a section. Regex / layout headings get
+    a record too, with the context check: content that clearly belongs to another
+    section flags the heading for review (it is never moved silently)."""
+    if rec is not None:
+        rec = dict(rec)
+        if rec.get("decision") == "kept_as_other":
+            rec["section"] = kind
+        return rec
+    method = "regex" if kind != "other" else "layout"
+    out: Dict[str, Any] = {"heading": title.strip(" :-"), "normalized": _norm_heading(title),
+                           "section": kind, "method": "inline_" + method if inline else method,
+                           "matched": None, "confidence": 1.0 if method == "regex" else 0.5,
+                           "context_support": None, "decision": "assigned", "review": False,
+                           "reason": "built-in heading pattern" if method == "regex"
+                           else "styled like the other headings; no section word for it"}
+    if sc and body and kind not in ("other", "doc_title"):
+        support = sc.context_support(body[:sc.LOOKAHEAD])
+        mine = support.get(kind, 0.0)
+        rival = max(((k, v) for k, v in support.items() if k != kind),
+                    key=lambda x: x[1], default=(None, 0.0))
+        out["context_support"] = mine
+        if rival[1] >= sc.CONTEXT_STRONG and mine < 0.2:
+            out.update(review=True, reason=out["reason"] + f"; but the content looks like "
+                                                           f"{rival[0]} ({rival[1]:.2f}): check it")
+    return out
+
+
 def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
-    """Cut the document into (preamble lines, sections)."""
+    """Cut the document into (preamble lines, sections).
+
+    Headings are found by the regex of classify_heading first; lines it does not know go
+    to section_classifier (dictionary -> MiniLM -> context -> confidence). Every heading
+    decision is logged in doc.meta["section_detection"]."""
+    sc = _section_classifier()
+    detection: List[Dict[str, Any]] = []
+    doc.meta["section_detection"] = detection
     by_col: Dict[int, List[Line]] = {}
     for l in doc.lines:
         by_col.setdefault(l.col, []).append(l)
@@ -1938,6 +2116,7 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
     for col in sorted(by_col):
         lines = by_col[col]
         cands: Dict[int, Tuple[str, str, int]] = {}       # idx -> (kind, title, lines used)
+        how: Dict[int, Dict[str, Any]] = {}                # idx -> section_classifier record
         for i, l in enumerate(lines):
             if l.marker in ("glyph", "num") or (len(l.cells) != 1 and not l.label):
                 continue
@@ -1954,6 +2133,24 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
                 kind = classify_heading(merged)
                 if kind:
                     cands[i] = (kind, merged, 2)
+            # (A) a heading the regex does not know: the heading dictionary (exact / typo),
+            # no MiniLM here - capitalised company names look like headings to it
+            if sc and i not in cands and _heading_shaped(l, doc.styled):
+                rec = sc.classify(l.flat, sc.context_lines(lines, i), use_semantic=False)
+                if rec["method"]:
+                    how[i] = rec
+                    if rec["section"]:
+                        cands[i] = (rec["section"], l.flat, 1)
+        # (C) nothing recognised in this column: MiniLM, strictly, on heading-shaped lines
+        if sc and not cands:
+            for i, l in enumerate(lines):
+                if (_heading_shaped(l, doc.styled) and 1 <= l.nwords <= 4
+                        and _not_a_name_line(l.flat) and i not in how):
+                    rec = sc.classify(l.flat, sc.context_lines(lines, i))
+                    if rec["method"]:
+                        how[i] = rec
+                        if rec["section"]:
+                            cands[i] = (rec["section"], l.flat, 1)
         # the dominant header look of this column decides which look-alikes are real
         strengths = Counter(round(_strength(lines[i]), 1) for i in cands)
         dominant = None
@@ -1965,9 +2162,9 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
             cands = {i: v for i, v in cands.items()
                      if _strength(lines[i]) >= dominant - 0.4 or lines[i].label or lines[i].heading}
         any_standalone = any_standalone or bool(cands)
-        plans.append((col, lines, cands, dominant))
+        plans.append((col, lines, cands, dominant, how))
 
-    for col, lines, cands, dominant in plans:
+    for col, lines, cands, dominant, how in plans:
         headers: Dict[int, Tuple[str, str, int, Optional[str]]] = {
             i: (k, t, n, None) for i, (k, t, n) in cands.items()}
         first_known = min(cands) if cands else None
@@ -2018,16 +2215,35 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
                 unknown.append(i)
             if len(unknown) <= max(3, len(cands)):
                 for i in unknown:
-                    headers[i] = ("other", lines[i].flat, 1, None)
+                    kind = "other"
+                    # (B) styled exactly like the known headings: dictionary -> MiniLM ->
+                    # context decide the section; uncertain stays "other" (text kept)
+                    if sc:
+                        rec = sc.classify(lines[i].flat, sc.context_lines(lines, i),
+                                          use_semantic=_not_a_name_line(lines[i].flat))
+                        how[i] = rec
+                        if rec["section"]:
+                            kind = rec["section"]
+                        else:
+                            rec["decision"] = "kept_as_other"
+                    headers[i] = (kind, lines[i].flat, 1, None)
         for i, l in enumerate(lines):                  # label-sidebar lines are headers by layout
             if l.label and i not in headers and l.nwords <= 4:
                 headers[i] = ("other", l.flat, 1, None)
 
         order = sorted(headers)
+        for i, rec in how.items():               # classifier said yes, the layout said no
+            if i not in headers and rec["decision"] == "assigned":
+                rec.update(decision="dropped", section=None,
+                           reason=rec["reason"] + "; styled weaker than this resume's other headings")
         if not order:
             preamble.extend(lines)
+            detection.extend(how[i] for i in sorted(how))
             continue
         preamble.extend(lines[:order[0]])
+        for i in sorted(how):
+            if i not in headers:
+                detection.append(how[i])
         for k, i in enumerate(order):
             kind, title, used, rest = headers[i]
             end = order[k + 1] if k + 1 < len(order) else len(lines)
@@ -2035,6 +2251,7 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
             if rest:
                 body = [lines[i].with_text(rest, marker="", lead_bold=lines[i].bold,
                                            lead_size=lines[i].size)] + body
+            detection.append(_detection_record(sc, how.get(i), title, kind, body, rest is not None))
             if kind == "doc_title":
                 preamble.extend(body)
                 continue
@@ -3313,7 +3530,12 @@ def parse_skills(lines: List[Line], styled: bool, inline: bool = False) -> Dict[
 
 def _parse_language_item(item: str) -> Optional[Dict[str, Any]]:
     item = _RATING_RX.sub("", item).strip(" .")
-    m = re.match(r"^([A-Za-zÀ-ÿ]+(?:\s[A-Za-zÀ-ÿ]+)?)\s*(?:[(:\-,]+\s*(.*?)\)?)?$", item)
+    m = _LANG_PHRASE_RX.match(item) if _LANG_PHRASE_RX else None
+    if m:                                            # "American Sign Language (fluent)"
+        level = (m.group(2) or "").strip(" ()") or None
+        return {"language": m.group(1).strip(), "proficiency": level}
+    # letters incl. all accented Latin ones ("Čeština", "Română", "Tiếng Việt")
+    m = re.match(r"^([A-Za-zÀ-ɏḀ-ỿ]+(?:\s[A-Za-zÀ-ɏḀ-ỿ]+)?)\s*(?:[(:\-,]+\s*(.*?)\)?)?$", item)
     if not m:
         return None
     name, level = m.group(1).strip(), (m.group(2) or "").strip(" (") or None
@@ -3331,6 +3553,19 @@ def _parse_language_item(item: str) -> Optional[Dict[str, Any]]:
     return {"language": name[:1].upper() + name[1:], "proficiency": level}
 
 
+def _is_language_level(item: str) -> bool:
+    """A proficiency on its own: the built-in level words plus languages.json levels."""
+    f = fold(item).strip(" ().")
+    return bool(LEVEL_RX.search(f) or _only_levels(f))
+
+
+def _only_levels(s: str) -> bool:
+    """'Read, Write & Speak' -> every part is a level word."""
+    parts = [p.strip(" ().") for p in re.split(r"[,/&]|\band\b", fold(s)) if p.strip(" ().")]
+    return bool(parts) and all(LEVEL_RX.fullmatch(p) or (_LANG_LEVEL_RX and _LANG_LEVEL_RX.fullmatch(p))
+                               for p in parts)
+
+
 def parse_languages(lines: List[Line]) -> List[Dict[str, Any]]:
     text = " , ".join(c for l in lines for c in l.cells)
     out, seen = [], set()
@@ -3342,8 +3577,13 @@ def parse_languages(lines: List[Line]) -> List[Dict[str, Any]]:
                 seen.add(fold(lang["language"]))
                 out.append(lang)
                 pending = lang
-        elif pending is not None and pending["proficiency"] is None and LEVEL_RX.search(fold(item)):
-            pending["proficiency"] = item.strip(" ().")     # level on the following line
+        elif pending is not None and _is_language_level(item):
+            # level on the following item / line: "Hindi" then "Read, Write, Speak"
+            level, cur = item.strip(" ()."), pending["proficiency"]
+            if cur is None:
+                pending["proficiency"] = level
+            elif _only_levels(cur):                         # "Read" + "Write" + "Speak"
+                pending["proficiency"] = cur + ", " + level
     return out
 
 
@@ -3439,10 +3679,17 @@ def _email_matches(name: str, emails: List[str]) -> bool:
     return False
 
 
+_NAME_LABEL_RX = re.compile(r"(?i)^\s*(?:full\s+|candidate'?s?\s+|applicant'?s?\s+)?name\s*[:\-–]+\s*(.+?)\s*$")
+
+
 def extract_name(preamble: List[Line], all_lines: List[Line], emails: List[str],
-                 styled: bool) -> Tuple[Optional[str], set]:
-    """-> (name, {(line index in pool, cell index)} used by the name)."""
-    pool = preamble if preamble else [l for l in all_lines if l.page == 0][:12]
+                 styled: bool, need_email: bool = False) -> Tuple[Optional[str], set]:
+    """-> (name, {(line index in pool, cell index)} used by the name).
+
+    When the lines before the first heading hold no name (Docling can put the name
+    under a heading: "SUMMARY / Shweta Honmurgi"), the first 12 lines of page 1 are
+    tried, accepting only a name that matches the email address."""
+    pool = preamble if preamble else [l for l in all_lines if l.page == 0][:40 if need_email else 12]
     units = [u for u in _units(pool) if u["page"] == 0 and u["marker"] not in ("glyph", "num")]
     if not units:
         return None, set()
@@ -3461,6 +3708,8 @@ def extract_name(preamble: List[Line], all_lines: List[Line], emails: List[str],
             cands.append((u["text"] + " " + nxt["text"], [u, nxt], i))
     best, best_score = None, 2.4
     for text, us, i in cands:
+        if need_email and not _email_matches(text, emails):
+            continue
         n = len(text.split())
         score = 2.0 if 2 <= n <= 4 else (0.5 if n == 5 else 0.0)
         if styled:
@@ -3477,6 +3726,15 @@ def extract_name(preamble: List[Line], all_lines: List[Line], emails: List[str],
         if score > best_score:
             best, best_score = (text, us), score
     if not best:
+        if need_email:
+            return None, set()
+        for l in all_lines:                           # "Name : Shweta Honmurgi" (personal details)
+            m = _NAME_LABEL_RX.match(l.flat)
+            if m and _name_shape(m.group(1).strip(" .,")):
+                v = m.group(1).strip(" .,")
+                return (v.title() if is_caps(v) else v), set()
+        if emails:
+            return extract_name([], all_lines, emails, styled, need_email=True)[0], set()
         return None, set()
     text, us = best
     name = " ".join(w if not w.isupper() or len(w) <= 1 else w.title() for w in text.split()) \
@@ -3548,6 +3806,108 @@ def implicit_summary(preamble: List[Line], used: set) -> Optional[str]:
 _ENTRY_KINDS = {"experience", "volunteer", "activities"}
 
 
+def line_records(lines: List[Line], body_size: float, styled: bool) -> Dict[str, Any]:
+    """The document's lines with their layout, as plain data (no torch): what the line
+    model (line_model.py) reads. ``text`` is built exactly like ``result["_text"]``."""
+    return {"body_size": body_size, "styled": bool(styled), "lines": [
+        {"text": " | ".join(re.sub(r"\s+", " ", c).strip() for c in l.cells),
+         "page": l.page, "col": l.col, "x0": round(l.x0, 1), "x1": round(l.x1, 1),
+         "size": round(l.size, 1), "bold": l.bold, "italic": l.italic, "heading": l.heading,
+         "marker": l.marker, "blank": l.blank_before, "pitch": round(l.pitch, 1),
+         "ncells": len(l.cells)}
+        for l in lines]}
+
+
+def _unhead_names(lines: List[Line]) -> None:
+    """A heading that is the person's name (name-shaped, matches the email, no section word)
+    is a normal line: Docling sometimes marks the name as a section header."""
+    emails = list(dict.fromkeys(e for l in lines[:60] for e in EMAIL_RX.findall(l.text)))
+    if not emails:
+        return
+    for l in lines[:60]:
+        if l.heading and _name_shape(l.flat) and not classify_heading(l.flat) \
+                and _email_matches(l.flat, emails):
+            l.heading = l.bold = l.lead_bold = False
+
+
+def _crosscheck_on() -> bool:
+    """CV_CROSSCHECK=off: Docling mode uses Docling alone (no native comparison)."""
+    return os.environ.get("CV_CROSSCHECK", "on").strip().lower() not in ("0", "off", "false", "no")
+
+
+_FILL_LISTS = ("experience", "education", "projects", "certifications", "languages", "awards",
+               "publications", "volunteer", "activities", "interests", "references")
+
+
+def _cross_fill(best: Dict[str, Any], other: Dict[str, Any]) -> List[str]:
+    """Fill what ``best`` left empty with ``other``'s value (never overwrite). -> filled fields."""
+    filled: List[str] = []
+    bi, oi = best["basic_info"], other["basic_info"]
+    for k in ("name", "job_title"):
+        if not bi.get(k) and oi.get(k):
+            bi[k] = oi[k]
+            if k == "job_title":
+                bi["job_title_source"] = oi.get("job_title_source")
+            filled.append(f"basic_info.{k}")
+    bc, oc = bi["contacts"], oi["contacts"]
+    for k, v in oc.items():
+        if v and not bc.get(k):
+            bc[k] = v
+            filled.append(f"contacts.{k}")
+    bl, ol = bi.get("location") or {}, oi.get("location") or {}
+    if not bl.get("raw") and ol.get("raw"):
+        bi["location"] = ol
+        filled.append("basic_info.location")
+    if not best.get("summary") and other.get("summary"):
+        best["summary"] = other["summary"]
+        filled.append("summary")
+    if not best["skills"].get("flat") and other["skills"].get("flat"):
+        best["skills"] = other["skills"]
+        filled.append("skills")
+    for k in _FILL_LISTS:
+        if not best.get(k) and other.get(k):
+            best[k] = other[k]
+            filled.append(k)
+    if "experience" in filled:
+        best["total_experience_years"] = other.get("total_experience_years")
+    return filled
+
+
+def _trace_line(l: Line) -> str:
+    """One extracted line for the UI trace: 'p1 c0 [H|T|•] text'."""
+    tag = "H" if l.heading else "T" if l.table else "•" if l.marker else " "
+    return f"p{l.page + 1} c{l.col} {tag} " + l.text.replace(TAB, "  |  ")
+
+
+def _table_entries(lines: List[Line], sec_kind: Optional[str],
+                   entries: Dict[str, List[Dict[str, Any]]],
+                   out: Dict[str, List[Dict[str, Any]]]) -> List[Line]:
+    """Turn the table records among ``lines`` into entries (resume_tables builders) and
+    return the other lines. A record goes where its own table says (the header names),
+    except that experience records in an internship / volunteer section stay there."""
+    import resume_tables as rt
+    rest: List[Line] = []
+    for l in lines:
+        rec = l.table
+        build = rt.ENTRY_BUILDERS.get(rec["section"]) if rec else None
+        if build is None:
+            rest.append(l)
+            continue
+        entry = build(rec)
+        if rec["section"] == "experience":
+            if not entry.get("company"):
+                # the company is written outside the table (a line above it): give the
+                # rows back as "Label: value" text so they stay with that entry
+                pairs = [f"{rec.get('labels', {}).get(k) or k.replace('_', ' ').title()}: {v}"
+                         for k, v in rec["fields"].items()] + list(rec["extra"])
+                rest += [l.with_text(" ".join(p.split()), table=None) for p in pairs if p.strip()]
+                continue
+            entries[sec_kind if sec_kind in entries else "experience"].append(entry)
+        elif any(v for k, v in entry.items() if k not in ("_raw", "details", "bullets")):
+            out[rec["section"]].append(entry)
+    return rest
+
+
 class ResumeParser:
     """Rule-based resume parser. No network calls, no model downloads.
 
@@ -3558,6 +3918,42 @@ class ResumeParser:
     def __init__(self, refiner: Any = None, extractor: Optional[str] = None) -> None:
         self.refiner = refiner
         self.extractor = extractor           # auto | native | docling; None = CV_EXTRACTOR
+        self.trace = False                   # True: every step's output in metadata.trace (UI)
+        self._trace_runs: List[Dict[str, Any]] = []
+        self._trace_plumber: Optional[List[str]] = None
+
+    def _parse_layout(self, filepath: str, source: str, info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Layout extraction; compared with the native one when it finds no entries.
+        None when the layout pipeline cannot run (missing package, broken PDF)."""
+        import docling_extractor as dx
+        import layout_parser as lp
+        detector = os.environ.get("CV_LAYOUT_MODEL", "yolo").strip().lower()
+        try:
+            ldoc = lp.extract(filepath, detector, dx.pdf_links(filepath))
+            ldoc.meta["source"] = source
+            primary = self.parse_document(ldoc, refine=False)
+        except Exception as exc:  # noqa: BLE001 - the native extraction stays usable
+            logger.warning("Layout extraction (%s) failed for %s: %s", detector, source, exc)
+            info["layout_error"] = str(exc)
+            info["fallback_reason"] = "layout_failed"
+            return None
+        info["used"] = f"layout-{detector}"
+        if primary["experience"] or primary["education"]:
+            return primary
+        info["fallback_reason"] = "weak_layout"
+        try:
+            ndoc = extract_document(filepath)
+            ndoc.meta["source"] = source
+            native = self.parse_document(ndoc, refine=False)
+        except Exception as exc:  # noqa: BLE001
+            info["native_error"] = str(exc)
+            return primary
+        ns, ls = self._quality(native), self._quality(primary)
+        info["scores"] = {"native": ns, "layout": ls}
+        if ns > ls:
+            info["used"] = "native"
+            return native
+        return primary
 
     def parse(self, filepath: str, extractor: Optional[str] = None) -> Dict[str, Any]:
         """Parse a file. ``extractor`` overrides the instance / CV_EXTRACTOR setting.
@@ -3572,12 +3968,26 @@ class ResumeParser:
         """
         import docling_extractor as dx
         mode = (extractor or self.extractor or dx.mode()).strip().lower()
-        if mode not in ("auto", "native", "docling"):
-            raise ValueError(f"Unknown extractor {mode!r}: use auto, native or docling.")
+        if mode not in ("auto", "native", "docling", "layout"):
+            raise ValueError(f"Unknown extractor {mode!r}: use auto, native, docling or layout.")
         source = os.path.basename(filepath)
         ext = Path(filepath).suffix.lower()
+        self._trace_runs, self._trace_plumber = [], None
+        if self.trace and ext == ".pdf":         # pdfplumber's own reading, for comparison
+            try:
+                self._trace_plumber = [_trace_line(l) for l in extract_document(filepath).lines]
+            except Exception as exc:  # noqa: BLE001
+                self._trace_plumber = [f"(pdfplumber failed: {exc})"]
         info: Dict[str, Any] = {"mode": mode, "used": "native", "fallback_reason": None,
                                 "docling_available": dx.available(), "scores": {}}
+
+        if mode == "layout" and ext == ".pdf":
+            # layout pipeline (layout_parser.py): PDF words + masked OCR -> layout regions
+            # (CV_LAYOUT_MODEL = yolo | docling | none) -> reading order -> rules -> NER
+            result = self._parse_layout(filepath, source, info)
+            if result is not None:
+                return self._finish(result, info)
+            mode = "native"                     # layout failed: plain native extraction
 
         def via_docling(links: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
             try:
@@ -3594,6 +4004,23 @@ class ResumeParser:
             primary = via_docling(dx.pdf_links(filepath) if ext == ".pdf" else None)
             if primary is not None:
                 info["used"] = "docling"
+                if (primary["experience"] or primary["education"]) and _crosscheck_on():
+                    # Docling's reading order can be wrong (name under a heading, jobs inside
+                    # the summary): parse the native reading too, keep the clearly better one
+                    # and fill the fields it left empty from the other.
+                    try:
+                        ndoc = extract_document(filepath)
+                        ndoc.meta["source"] = source
+                        native = self.parse_document(ndoc, refine=False)
+                    except Exception as exc:  # noqa: BLE001 - the Docling result stays usable
+                        info["native_error"] = str(exc)
+                        return self._finish(primary, info)
+                    ns, ds = self._quality(native), self._quality(primary)
+                    info["scores"] = {"native": ns, "docling": ds}
+                    best, other = (native, primary) if ns > ds + 3 else (primary, native)
+                    info["used"] = "native" if best is native else "docling"
+                    info["filled_from_other"] = _cross_fill(best, other)
+                    return self._finish(best, info)
                 if primary["experience"] or primary["education"]:
                     return self._finish(primary, info)
                 # Docling gave no entries at all: compare with the native extraction
@@ -3700,9 +4127,23 @@ class ResumeParser:
         body_size = sizes.most_common(1)[0][0] if sizes else 0.0
         doc.meta["body_size"] = body_size
 
+        _unhead_names(doc.lines)
         preamble, sections = split_sections(doc)
+        table_pre = [l for l in preamble if l.table]        # records before any heading
+        preamble = [l for l in preamble if not l.table]
         sections = route_labelled_lines(sections)
         infer_other_roles(sections)
+        final_kind = {_norm_heading(s.title): s.kind for s in sections}
+        if self.trace:
+            self._trace_runs.append({
+                "backend": doc.meta.get("backend"),
+                "lines": [_trace_line(l) for l in doc.lines],
+                "preamble": [l.flat for l in preamble],
+                "sections": [{"kind": sc.kind, "title": sc.title, "n_lines": len(sc.lines),
+                              "lines": [l.flat for l in sc.lines]} for sc in sections]})
+        for rec in doc.meta.get("section_detection", []):
+            if rec.get("decision") in ("assigned", "kept_as_other"):
+                rec["final_section"] = final_kind.get(rec["normalized"], rec["section"])
         warnings: List[str] = []
         if not sections:
             warnings.append("no section headers recognised; structure inferred from dates")
@@ -3735,7 +4176,12 @@ class ResumeParser:
         # entries only say which section they came from when the resume has several
         # ("Relevant experience" / "Leadership experience")
         multi = len({_norm_heading(s.title) for s in sections if s.kind == "experience"}) > 1
+        tbl_out = {"education": education, "projects": projects, "certifications": certifications}
+        _table_entries(table_pre, None, entries, tbl_out)
         for sec in sections:
+            if any(l.table for l in sec.lines):         # table records -> entries directly
+                rest = _table_entries(sec.lines, sec.kind, entries, tbl_out)
+                sec = dataclasses.replace(sec, lines=rest)
             if not sec.lines:
                 continue
             if sec.kind in _ENTRY_KINDS:
@@ -3815,6 +4261,9 @@ class ResumeParser:
                 "pages": doc.meta.get("pages"),
                 "columns_per_page": doc.meta.get("columns_per_page"),
                 "sections_detected": [{"title": s.title, "type": s.kind} for s in sections],
+                # how every heading was recognised (regex / dictionary / MiniLM / context)
+                "section_detection": doc.meta.get("section_detection", []),
+                "tables": doc.meta.get("tables", []),
                 "total_lines": len(doc.lines),
                 "total_words": sum(l.nwords for l in doc.lines),
                 "warnings": warnings,
@@ -3824,12 +4273,20 @@ class ResumeParser:
             # for a refiner (cells kept apart); removed in _refine
             "_text": "\n".join(" | ".join(re.sub(r"\s+", " ", c).strip() for c in l.cells)
                                for l in doc.lines),
+            # the same lines with their layout, for the line model (line_model.py)
+            "_lines": line_records(doc.lines, body_size, doc.styled),
         }
         return self._refine(result) if refine else result
 
     def _refine(self, result: Dict[str, Any]) -> Dict[str, Any]:
         """Run the optional refiner(s) (NER, LLM), then drop the internal ``_raw`` / ``_text``."""
         refiners = self.refiner if isinstance(self.refiner, (list, tuple)) else [self.refiner]
+        if self.trace:                           # the rule-based result, before NER
+            import copy
+            result["metadata"]["trace"] = {
+                "pdfplumber_lines": self._trace_plumber, "runs": self._trace_runs,
+                "rules": copy.deepcopy({k: v for k, v in result.items()
+                                        if not k.startswith("_") and k not in ("metadata", "insights")})}
         for refiner in refiners:
             if refiner is None:
                 continue
@@ -3840,6 +4297,7 @@ class ResumeParser:
                 logger.warning("%s refinement failed: %s", kind.upper(), exc)
                 result["metadata"]["warnings"].append(f"{kind} refinement failed: {exc}")
         result.pop("_text", None)
+        result.pop("_lines", None)
         for key in ("experience", "education", "volunteer", "activities"):
             for entry in result[key]:
                 entry.pop("_raw", None)
@@ -3957,7 +4415,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--ner", action="store_true",
                     help="fill fields the rules missed with the oksomu/resume-ner model "
                          "(ONNX, no LLM; see ner_refiner.py and requirements-ner.txt)")
-    ap.add_argument("--extractor", choices=("auto", "native", "docling"), default=None,
+    ap.add_argument("--extractor", choices=("auto", "native", "docling", "layout"), default=None,
                     help="text extraction: native readers, Docling, or auto (native, with Docling "
                          "as a fallback for scans, ruled tables and weak results; the default)")
     ap.add_argument("-v", "--verbose", action="store_true")

@@ -1,0 +1,713 @@
+{
+  "_about": [
+    "Spoken-language dictionary, loaded by cvparsing.py ON TOP of its built-in list",
+    "(LANGUAGE_NAMES). Edit freely: no code change needed. Used by the Languages section",
+    "parser (parse_languages), the section context check (section_classifier.py) and NER",
+    "validation (ner_refiner.py). Key = standard name, list = other spellings found in resumes.",
+    "Latin script only (the parser reads Latin-script names). Names of 3+ words go in",
+    "'multi_word'. 'proficiency_levels' are extra level words for a level written on its own",
+    "line or item ('Hindi' then 'Read, Write, Speak')."
+  ],
+  "languages": {
+    "English": [
+      "english",
+      "anglais",
+      "englisch",
+      "inglés",
+      "inglese",
+      "inglês",
+      "engels",
+      "engelska",
+      "engelsk",
+      "angrezi"
+    ],
+    "Hindi": [
+      "hindi",
+      "hindustani",
+      "hindî"
+    ],
+    "Marathi": [
+      "marathi"
+    ],
+    "Gujarati": [
+      "gujarati",
+      "gujrati"
+    ],
+    "Bengali": [
+      "bengali",
+      "bangla",
+      "bengalí",
+      "bengalese"
+    ],
+    "Tamil": [
+      "tamil",
+      "tamoul"
+    ],
+    "Telugu": [
+      "telugu"
+    ],
+    "Kannada": [
+      "kannada",
+      "kanada"
+    ],
+    "Malayalam": [
+      "malayalam"
+    ],
+    "Punjabi": [
+      "punjabi",
+      "panjabi",
+      "pendjabi",
+      "pandschabi"
+    ],
+    "Odia": [
+      "odia",
+      "oriya"
+    ],
+    "Assamese": [
+      "assamese",
+      "asamiya"
+    ],
+    "Urdu": [
+      "urdu",
+      "ourdou"
+    ],
+    "Konkani": [
+      "konkani"
+    ],
+    "Sindhi": [
+      "sindhi"
+    ],
+    "Kashmiri": [
+      "kashmiri"
+    ],
+    "Sanskrit": [
+      "sanskrit"
+    ],
+    "Nepali": [
+      "nepali",
+      "nepalese"
+    ],
+    "Maithili": [
+      "maithili"
+    ],
+    "Manipuri": [
+      "manipuri",
+      "meitei",
+      "meiteilon"
+    ],
+    "Bodo": [
+      "bodo"
+    ],
+    "Dogri": [
+      "dogri"
+    ],
+    "Santali": [
+      "santali"
+    ],
+    "Bhojpuri": [
+      "bhojpuri"
+    ],
+    "Tulu": [
+      "tulu"
+    ],
+    "Rajasthani": [
+      "rajasthani"
+    ],
+    "Marwari": [
+      "marwari"
+    ],
+    "Haryanvi": [
+      "haryanvi"
+    ],
+    "Awadhi": [
+      "awadhi"
+    ],
+    "Chhattisgarhi": [
+      "chhattisgarhi"
+    ],
+    "Garhwali": [
+      "garhwali"
+    ],
+    "Kumaoni": [
+      "kumaoni"
+    ],
+    "Magahi": [
+      "magahi"
+    ],
+    "Bundeli": [
+      "bundeli"
+    ],
+    "Khasi": [
+      "khasi"
+    ],
+    "Mizo": [
+      "mizo"
+    ],
+    "Kokborok": [
+      "kokborok"
+    ],
+    "Gondi": [
+      "gondi"
+    ],
+    "Bhili": [
+      "bhili"
+    ],
+    "Dakhini": [
+      "dakhini",
+      "deccani"
+    ],
+    "French": [
+      "french",
+      "français",
+      "französisch",
+      "francés",
+      "francese",
+      "francês",
+      "frans",
+      "franska",
+      "fransk"
+    ],
+    "Spanish": [
+      "spanish",
+      "castilian",
+      "espagnol",
+      "spanisch",
+      "español",
+      "castellano",
+      "spagnolo",
+      "espanhol",
+      "spaans",
+      "spanska"
+    ],
+    "German": [
+      "german",
+      "allemand",
+      "deutsch",
+      "alemán",
+      "tedesco",
+      "alemão",
+      "duits",
+      "tyska",
+      "tysk"
+    ],
+    "Italian": [
+      "italian",
+      "italien",
+      "italienisch",
+      "italiano",
+      "italiaans",
+      "italienska"
+    ],
+    "Portuguese": [
+      "portuguese",
+      "brazilian portuguese",
+      "portugais",
+      "portugiesisch",
+      "portugués",
+      "portoghese",
+      "português",
+      "portugees"
+    ],
+    "Russian": [
+      "russian",
+      "russe",
+      "russisch",
+      "ruso",
+      "russo",
+      "russkiy"
+    ],
+    "Chinese": [
+      "chinese",
+      "mandarin",
+      "cantonese",
+      "putonghua",
+      "mandarin chinese",
+      "chinois",
+      "chinesisch",
+      "chino",
+      "cinese",
+      "chinês",
+      "chinees",
+      "zhongwen"
+    ],
+    "Japanese": [
+      "japanese",
+      "japonais",
+      "japanisch",
+      "japonés",
+      "giapponese",
+      "japonês",
+      "japans",
+      "nihongo"
+    ],
+    "Korean": [
+      "korean",
+      "coréen",
+      "koreanisch",
+      "coreano",
+      "koreaans",
+      "hangugeo"
+    ],
+    "Arabic": [
+      "arabic",
+      "arabe",
+      "arabisch",
+      "árabe",
+      "arabo"
+    ],
+    "Dutch": [
+      "dutch",
+      "flemish",
+      "néerlandais",
+      "niederländisch",
+      "holländisch",
+      "neerlandés",
+      "holandés",
+      "olandese",
+      "neerlandês",
+      "holandês",
+      "nederlands"
+    ],
+    "Swedish": [
+      "swedish",
+      "suédois",
+      "schwedisch",
+      "sueco",
+      "svedese",
+      "zweeds",
+      "svenska"
+    ],
+    "Norwegian": [
+      "norwegian",
+      "norvégien",
+      "norwegisch",
+      "noruego",
+      "norvegese",
+      "norueguês",
+      "noors",
+      "norsk"
+    ],
+    "Danish": [
+      "danish",
+      "danois",
+      "dänisch",
+      "danés",
+      "danese",
+      "dinamarquês",
+      "deens",
+      "dansk"
+    ],
+    "Finnish": [
+      "finnish",
+      "finnois",
+      "finnisch",
+      "finlandés",
+      "finlandese",
+      "finlandês",
+      "fins",
+      "suomi"
+    ],
+    "Icelandic": [
+      "icelandic"
+    ],
+    "Polish": [
+      "polish",
+      "polonais",
+      "polnisch",
+      "polaco",
+      "polacco",
+      "polonês",
+      "pools",
+      "polski"
+    ],
+    "Czech": [
+      "czech",
+      "tchèque",
+      "tschechisch",
+      "checo",
+      "ceco",
+      "tcheco",
+      "tsjechisch",
+      "čeština"
+    ],
+    "Slovak": [
+      "slovak",
+      "slovaque",
+      "slowakisch",
+      "eslovaco",
+      "slovacco",
+      "slovenčina"
+    ],
+    "Slovenian": [
+      "slovenian",
+      "slovene"
+    ],
+    "Hungarian": [
+      "hungarian",
+      "hongrois",
+      "ungarisch",
+      "húngaro",
+      "ungherese",
+      "hongaars",
+      "magyar"
+    ],
+    "Romanian": [
+      "romanian",
+      "roumain",
+      "rumänisch",
+      "rumano",
+      "rumeno",
+      "romeno",
+      "roemeens",
+      "română"
+    ],
+    "Bulgarian": [
+      "bulgarian",
+      "bulgare",
+      "bulgarisch",
+      "búlgaro"
+    ],
+    "Serbian": [
+      "serbian",
+      "serbe",
+      "serbisch",
+      "serbio",
+      "serbo",
+      "srpski"
+    ],
+    "Croatian": [
+      "croatian",
+      "croate",
+      "kroatisch",
+      "croata",
+      "hrvatski"
+    ],
+    "Bosnian": [
+      "bosnian"
+    ],
+    "Macedonian": [
+      "macedonian"
+    ],
+    "Albanian": [
+      "albanian",
+      "albanais",
+      "albanisch",
+      "albanés",
+      "albanese",
+      "shqip"
+    ],
+    "Greek": [
+      "greek",
+      "grec",
+      "griechisch",
+      "griego",
+      "greco",
+      "grego",
+      "grieks"
+    ],
+    "Turkish": [
+      "turkish",
+      "turc",
+      "türkisch",
+      "turco",
+      "turks",
+      "türkçe"
+    ],
+    "Hebrew": [
+      "hebrew",
+      "hébreu",
+      "hebräisch",
+      "hebreo",
+      "ebraico",
+      "hebraico",
+      "hebreeuws",
+      "ivrit"
+    ],
+    "Persian": [
+      "persian",
+      "farsi",
+      "dari",
+      "persan",
+      "persisch",
+      "persa",
+      "persiano",
+      "perzisch"
+    ],
+    "Pashto": [
+      "pashto",
+      "pushto"
+    ],
+    "Kurdish": [
+      "kurdish"
+    ],
+    "Armenian": [
+      "armenian",
+      "arménien",
+      "armenisch",
+      "armenio"
+    ],
+    "Georgian": [
+      "georgian",
+      "géorgien",
+      "georgisch",
+      "georgiano"
+    ],
+    "Azerbaijani": [
+      "azerbaijani",
+      "azeri"
+    ],
+    "Kazakh": [
+      "kazakh"
+    ],
+    "Uzbek": [
+      "uzbek"
+    ],
+    "Mongolian": [
+      "mongolian"
+    ],
+    "Ukrainian": [
+      "ukrainian",
+      "ukrainien",
+      "ukrainisch",
+      "ucraniano",
+      "ucraino",
+      "oekraïens"
+    ],
+    "Belarusian": [
+      "belarusian"
+    ],
+    "Lithuanian": [
+      "lithuanian"
+    ],
+    "Latvian": [
+      "latvian"
+    ],
+    "Estonian": [
+      "estonian"
+    ],
+    "Irish": [
+      "irish",
+      "irish gaelic",
+      "irlandais",
+      "irisch",
+      "irlandés",
+      "irlandese",
+      "gaeilge"
+    ],
+    "Scottish Gaelic": [
+      "scottish gaelic",
+      "gaelic"
+    ],
+    "Welsh": [
+      "welsh",
+      "gallois",
+      "walisisch",
+      "galés",
+      "gallese",
+      "cymraeg"
+    ],
+    "Basque": [
+      "basque",
+      "baskisch",
+      "vasco",
+      "euskara"
+    ],
+    "Catalan": [
+      "catalan",
+      "catalán",
+      "catalano",
+      "català"
+    ],
+    "Galician": [
+      "galician"
+    ],
+    "Maltese": [
+      "maltese"
+    ],
+    "Luxembourgish": [
+      "luxembourgish"
+    ],
+    "Thai": [
+      "thai",
+      "thaï",
+      "thailändisch",
+      "tailandés",
+      "tailandese",
+      "tailandês"
+    ],
+    "Vietnamese": [
+      "vietnamese",
+      "vietnamien",
+      "vietnamesisch",
+      "vietnamita",
+      "vietnamees",
+      "tiếng",
+      "việt"
+    ],
+    "Indonesian": [
+      "indonesian",
+      "bahasa indonesia",
+      "indonésien",
+      "indonesisch",
+      "indonesio",
+      "indonesiano",
+      "indonésio"
+    ],
+    "Malay": [
+      "malay",
+      "bahasa melayu",
+      "bahasa malaysia"
+    ],
+    "Filipino": [
+      "filipino",
+      "tagalog"
+    ],
+    "Burmese": [
+      "burmese"
+    ],
+    "Khmer": [
+      "khmer"
+    ],
+    "Sinhala": [
+      "sinhala",
+      "sinhalese"
+    ],
+    "Dhivehi": [
+      "dhivehi"
+    ],
+    "Swahili": [
+      "swahili",
+      "kiswahili",
+      "souahéli",
+      "suaheli",
+      "suajili"
+    ],
+    "Amharic": [
+      "amharic"
+    ],
+    "Somali": [
+      "somali"
+    ],
+    "Yoruba": [
+      "yoruba"
+    ],
+    "Igbo": [
+      "igbo"
+    ],
+    "Hausa": [
+      "hausa"
+    ],
+    "Zulu": [
+      "zulu"
+    ],
+    "Xhosa": [
+      "xhosa"
+    ],
+    "Afrikaans": [
+      "afrikaans",
+      "afrikáans"
+    ],
+    "Berber": [
+      "berber",
+      "amazigh",
+      "berbère",
+      "tamazight"
+    ],
+    "Latin": [
+      "latin",
+      "latein",
+      "latín",
+      "latino"
+    ],
+    "Esperanto": [
+      "esperanto"
+    ],
+    "Sign Language": [
+      "sign language"
+    ]
+  },
+  "multi_word": [
+    "American Sign Language",
+    "British Sign Language",
+    "Indian Sign Language",
+    "French Sign Language",
+    "Brazilian Sign Language",
+    "Modern Standard Arabic",
+    "Egyptian Arabic",
+    "Levantine Arabic",
+    "Gulf Arabic",
+    "Moroccan Arabic",
+    "Simplified Chinese",
+    "Traditional Chinese",
+    "Brazilian Portuguese",
+    "European Portuguese",
+    "Latin American Spanish",
+    "Swiss German",
+    "Canadian French",
+    "Business English"
+  ],
+  "proficiency_levels": [
+    "read",
+    "write",
+    "speak",
+    "reading",
+    "writing",
+    "speaking",
+    "understand",
+    "understanding",
+    "read and write",
+    "read write speak",
+    "read, write, speak",
+    "read write",
+    "speak only",
+    "only speak",
+    "mother tongue",
+    "first language",
+    "second language",
+    "third language",
+    "excellent",
+    "very good",
+    "good",
+    "fair",
+    "moderate",
+    "average",
+    "expert",
+    "limited",
+    "elementary proficiency",
+    "native speaker",
+    "near native",
+    "rws",
+    "r/w/s",
+    "r w s",
+    "sehr gut",
+    "gut",
+    "muttersprachlich",
+    "grundkenntnisse",
+    "lengua materna",
+    "nativo",
+    "bilingüe",
+    "excelente",
+    "bueno",
+    "básico",
+    "lingua madre",
+    "madrelingua",
+    "ottimo",
+    "buono",
+    "très bien",
+    "bien",
+    "bon",
+    "courant",
+    "notions",
+    "langue maternelle",
+    "fluente",
+    "moedertaal",
+    "vloeiend"
+  ],
+  "_how_to_add": [
+    "New language: add  \"Name\": [\"name\", \"other spelling\", \"its name in other languages\"]  to 'languages'.",
+    "New spelling of a known language: add it to that language's list (any case; accents do not matter).",
+    "A name of 2+ words also works here ('bahasa indonesia'); 3+ word names can go in 'multi_word'.",
+    "New level word ('sehr gut', 'read write speak'): add it to 'proficiency_levels'.",
+    "Use Latin letters only. Restart the parser (or the batch run) after editing."
+  ]
+}

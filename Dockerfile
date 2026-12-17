@@ -26,7 +26,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
          pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-docling.txt; \
        fi
 
-COPY cvparsing.py docling_extractor.py llm_refiner.py cv_insights.py app.py ./
+COPY cvparsing.py docling_extractor.py llm_refiner.py cv_insights.py app.py section_classifier.py section_headings.json languages.json resume_tables.py table_headers.json ./
 COPY ui ./ui
 
 RUN useradd --create-home appuser && mkdir -p /models && chown appuser /models

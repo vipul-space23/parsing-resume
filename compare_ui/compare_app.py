@@ -46,8 +46,13 @@ app = FastAPI(title="Parser vs LLM")
 def runs() -> List[str]:
     if not RUNS_DIR.exists():
         return []
-    return sorted((p.name for p in RUNS_DIR.iterdir() if p.is_dir() and any(p.glob("*.json"))),
-                  reverse=True)
+    # *_raw folders hold another tool's own JSON (e.g. smartresume_raw), not our shape.
+    # Newest first (last JSON written), so the run just made opens by default.
+    def newest(p: Path) -> float:
+        return max((f.stat().st_mtime for f in p.glob("*.json")), default=0.0)
+    dirs = [p for p in RUNS_DIR.iterdir()
+            if p.is_dir() and not p.name.endswith("_raw") and any(p.glob("*.json"))]
+    return [p.name for p in sorted(dirs, key=newest, reverse=True)]
 
 
 def run_dir(run: Optional[str]) -> Path:

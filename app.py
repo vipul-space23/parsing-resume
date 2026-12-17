@@ -7,6 +7,7 @@ HTTP service for the resume parser (FastAPI).
                       "insights" block (statistics, completeness score, suggestions)
                       ?llm=0 skips the LLM refinement for that request
                       ?ner=0 skips the NER refinement for that request
+                      ?line=0 skips the line model (MiniLM + BiLSTM) for that request
                       ?extractor=auto|native|docling overrides CV_EXTRACTOR for that request
     GET  /docs        interactive API documentation (Swagger UI)
 
@@ -21,8 +22,10 @@ the CV_EXTRACTOR / CV_DOCLING_* variables documented in docling_extractor.py.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -51,6 +54,10 @@ _llm_error: Optional[str] = None
 _ner = None                           # ner_refiner.NERRefiner when CV_NER=on
 _ner_error: Optional[str] = None
 _docling_error: Optional[str] = None
+_line = None                          # line_model.LineRefiner when CV_LINE_MODEL=on
+_line_error: Optional[str] = None
+_verifier = None                      # qwen_verifier.VerifierRefiner when CV_VERIFY=on
+_verifier_error: Optional[str] = None
 _llm_lock = threading.Lock()          # one generation at a time: the model is not re-entrant
 
 
@@ -80,6 +87,32 @@ def _load_ner() -> None:
         logger.error("NER refinement disabled: %s", exc)
 
 
+def _load_line_model() -> None:
+    """Load the MiniLM + BiLSTM line model once at start-up (CV_LINE_MODEL=on). Runs after NER."""
+    global _line, _line_error
+    try:
+        from line_model import line_model_from_env
+        _line = line_model_from_env()
+        if _line is not None:
+            logger.info("Line model enabled: %s", _line.model.name)
+    except Exception as exc:  # noqa: BLE001 - the service still works without the model
+        _line_error = str(exc)
+        logger.error("Line model disabled: %s", exc)
+
+
+def _load_verifier() -> None:
+    """Load the Qwen verifier once at start-up (CV_VERIFY=on). It runs after NER."""
+    global _verifier, _verifier_error
+    try:
+        from qwen_verifier import verifier_from_env
+        _verifier = verifier_from_env()
+        if _verifier is not None:
+            logger.info("Qwen verifier enabled: %s on %s", _verifier.model.name, _verifier.model.device)
+    except Exception as exc:  # noqa: BLE001 - the service still works without the model
+        _verifier_error = str(exc)
+        logger.error("Qwen verifier disabled: %s", exc)
+
+
 def _load_docling() -> None:
     global _docling_error
     if not docling_extractor.available():
@@ -95,7 +128,9 @@ def _load_docling() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _load_ner()
+    _load_line_model()
     _load_llm()
+    _load_verifier()
     _load_docling()
     yield
 
@@ -121,6 +156,10 @@ def health() -> dict:
         "llm_error": _llm_error,
         "ner": _ner.model.name if _ner else None,
         "ner_error": _ner_error,
+        "line_model": _line.model.name if _line else None,
+        "line_model_error": _line_error,
+        "verifier": _verifier.model.name if _verifier else None,
+        "verifier_error": _verifier_error,
         "extractor": docling_extractor.mode(),
         "docling": docling_extractor.available(),
         "docling_error": _docling_error,
@@ -153,7 +192,10 @@ def parse(
     file: Optional[UploadFile] = File(None, description="The resume file"),
     llm: str = Query("1", description="0 skips the LLM refinement for this request"),
     ner: str = Query("1", description="0 skips the NER refinement for this request"),
+    line: str = Query("1", description="0 skips the line model (MiniLM + BiLSTM) for this request"),
     extractor: Optional[str] = Query(None, description="auto, native or docling"),
+    verify: str = Query("1", description="0 skips the Qwen verifier for this request"),
+    trace: str = Query("0", description="1 adds every step's output in metadata.trace"),
     user_id: Optional[str] = Query(None, description="Stored as user_id; default: file name without extension"),
 ):
     if file is None or not file.filename:
@@ -165,8 +207,13 @@ def parse(
         return _error(400, "extractor must be auto, native or docling.")
     use_llm = _refined is not None and llm.lower() not in ("0", "false", "no")
     use_ner = _ner is not None and ner.lower() not in ("0", "false", "no")
-    refiners = ([_ner] if use_ner else []) + ([_refined.refiner] if use_llm else [])
+    use_line = _line is not None and line.lower() not in ("0", "false", "no")
+    use_verify = _verifier is not None and verify.lower() not in ("0", "false", "no")
+    refiners = ([_ner] if use_ner else []) + ([_line] if use_line else []) \
+        + ([_refined.refiner] if use_llm else []) \
+        + ([_verifier] if use_verify else [])
     parser = cvparsing.ResumeParser(refiners or None)     # cheap: only holds references
+    parser.trace = trace.lower() in ("1", "true", "yes")
     started = time.time()
     tmp = _save_upload(file, ext)
     if tmp is None:
@@ -192,7 +239,24 @@ def parse(
     result["user_id"] = (user_id or "").strip() or Path(file.filename).stem
     result["insights"] = analyze(result)
     result["metadata"]["seconds"] = round(time.time() - started, 2)
+    if parser.trace:
+        _save_debug(result)
     return result
+
+
+DEBUG_DIR = Path(__file__).resolve().parent / "debug"
+
+
+def _save_debug(result: dict) -> None:
+    """Traced uploads are also written to debug/<file>_<time>.json (gitignored; delete freely)."""
+    try:
+        DEBUG_DIR.mkdir(exist_ok=True)
+        stem = re.sub(r"[^\w.-]+", "_", Path(result["metadata"].get("source") or "upload").stem)[:60]
+        path = DEBUG_DIR / f"{stem}_{time.strftime('%Y%m%d_%H%M%S')}.json"
+        path.write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        result["metadata"]["debug_file"] = str(path)
+    except Exception as exc:  # noqa: BLE001 - debugging only
+        logger.warning("debug save failed: %s", exc)
 
 
 if __name__ == "__main__":
