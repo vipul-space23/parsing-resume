@@ -1,305 +1,258 @@
 # Resume Parser
 
-**Turn any resume into structured data, statistics and improvement advice, entirely on your own machine.**
+**Turns resumes (PDF, Word, scans) into clean, structured JSON, on your own machine and without an LLM.**
 
-Drop in a PDF, Word file, text file or a scanned page. You get the person's profile, contact details,
-work history, education, skills, languages and certifications as JSON, plus a completeness score, a
-career timeline and a list of concrete suggestions.
-
-**[Project page](https://menjliaymen.github.io/resume-parser/)** · **[Interactive preview](https://menjliaymen.github.io/resume-parser/demo.html)** (pre-parsed samples, no install)
+Drop in a resume and get the person's contact details, work history, education, skills, projects,
+certifications and languages as JSON, together with a score, a career timeline and the source of
+every value. The rules are tuned for Indian resumes as well as international ones.
 
 ![Overview of a parsed resume](docs/screenshots/overview.png)
 
-## Highlights
+*Screenshot from an earlier version, showing a public sample resume.*
 
-- **Layout-aware parsing.** Fonts and positions are read from the file to find columns, sidebars,
-  skill grids and section headers, so two-column and designed templates come out in the right order.
-- **Rules first, small model second.** The rule-based core needs no model at all. An optional
-  1.5B-parameter local model (Qwen2.5-1.5B-Instruct) corrects school, degree and field of study.
-  Every answer must be copied word for word from the resume, so the model cannot invent content.
-- **Insights.** A 15-point completeness checklist scored out of 100, years of experience, tenure,
-  employment gaps (ignoring gaps spent studying), skills that are listed but never used in a
-  position and vice versa, and how many bullet points are quantified.
-- **Many inputs.** PDF, DOCX, TXT, Markdown, RTF, ODT, HTML, and scanned PDFs or images via
-  Tesseract OCR. English and French headings and dates, with basic Spanish, German, Italian and
-  Portuguese support.
-- **Several ways to use it.** Web interface, HTTP API, command line, Python library, Docker.
-- **Private by default.** Nothing leaves your machine unless you point the model at a remote API.
+## Features
 
-| Insights | Light theme | JSON |
-|---|---|---|
-| ![Insights tab](docs/screenshots/insights.png) | ![Overview, light theme](docs/screenshots/overview-light.png) | ![JSON tab](docs/screenshots/json.png) |
+- **Rules first.** Clear rules read the layout, headings, dates and tables. The core runs without any model.
+- **Small local models help, they don't decide.** NER, GLiNER and JobBERT fill empty fields, or
+  replace a value only when the text gives evidence for it, never on confidence alone.
+- **Many file types.** PDF, DOCX, DOC, TXT, Markdown, RTF, ODT, HTML, and images or scanned PDFs through OCR.
+- **Difficult layouts.** Two columns, sidebars, skill grids, and tables (merged cells, several pages).
+- **You can check every value.** The result shows which page, line and method a value came from,
+  how sure the parser is, and what a person should review.
+- **Several ways to use it.** Web page, HTTP API, command line, Python library and batch script.
 
-## Quick start
+## Quick start (Windows)
 
-```
-git clone https://github.com/MenjliAymen/resume-parser.git
-cd resume-parser
-python -m venv venv
-venv\Scripts\python.exe -m pip install -r requirements.txt
-venv\Scripts\python.exe -m uvicorn app:app --host 127.0.0.1 --port 8000
+You need Python 3.9 or newer. Python 3.10+ is recommended for the optional models.
+
+```powershell
+git clone https://github.com/vipul-space23/parsing-resume.git
+cd parsing-resume
+.\run.bat
 ```
 
-Open http://localhost:8000 and drop a resume on the page. On Windows, `run.bat` does all of this
-(`run.bat llm` also switches on the language model, `run.bat docling` installs the Docling
-fallback). On macOS or Linux use `venv/bin/...`.
+The first start creates `venv`, installs the packages and opens http://localhost:8000.
+
+| Command | What runs |
+|---|---|
+| `.\run.bat` | Rules only |
+| `.\run.bat ner` | Rules + NER + MiniLM headings, and GLiNER + JobBERT if installed (recommended) |
+| `.\run.bat ner docling` | The same, with Docling reading the file |
+
+<details>
+<summary>macOS / Linux</summary>
+
+```bash
+python3 -m venv venv
+venv/bin/pip install -r requirements.txt
+venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+In the commands below, use `venv/bin/python` instead of `venv\Scripts\python.exe`.
+</details>
+
+**Scanned files** also need Tesseract: `winget install UB-Mannheim.TesseractOCR` on Windows, or
+`apt-get install tesseract-ocr` on Linux.
 
 ## How it works
 
-1. **Extract** words with their font, size and position (pdfplumber, python-docx; Tesseract for scans).
-   If Docling is installed it is tried as well for scans, resumes built from ruled tables and
-   weak results, and the better of the two extractions is kept (see [Docling fallback](#docling-fallback)).
-2. **Lay out** the page: find column gutters, fold label sidebars back next to their content, read
-   skill grids column by column.
-3. **Find sections** with a multilingual heading vocabulary, using the dominant header style to
-   reject look-alikes.
-4. **Split entries** by the repeating style of each entry's first line, by date anchors, or by
-   structure for plain text.
-5. **Read fields**: dates to ISO months, title vs. employer, degree level, institution, field, GPA,
-   locations, skills by the resume's own categories.
-6. **Refine** (optional) the hardest fields with the local model, checking every answer against the
-   source text.
-7. **Analyse** the result into statistics, a checklist score and suggestions (`cv_insights.py`).
-
-## Results
-
-Run over a public Kaggle dataset of 2,484 anonymised resumes (24 job categories) and a set of
-designed templates:
-
-| Measure | Result |
-|---|---|
-| Resumes processed without error | 2,483 of 2,484 (the other is a blank page) |
-| Positions with a title / dates / bullet points | 96% / 94% / 97% |
-| Education entries with an institution: rules only / with the model (240-resume sample) | 93% / 97% |
-| Average time per resume: rules only / with the model on a laptop GPU | ~1.5 s / ~5.5 s |
-
-These figures say a value was found, not that it is correct. Reading samples by hand, about nine in
-ten positions and roughly five in six education entries (with the model) were fully right. There is
-no labelled benchmark yet: treat the output as a draft for a person to review, not as the basis for
-automatic decisions about candidates.
-
-## Files
-
-| File | Purpose |
-|---|---|
-| `cvparsing.py` | The parser. Usable as a library or from the command line. |
-| `docling_extractor.py` | Optional Docling extraction, used as a fallback for scans and table resumes. |
-| `ner_refiner.py` | Optional NER gap-filling with `oksomu/resume-ner` (ONNX, no LLM). |
-| `llm_refiner.py` | Optional LLM refinement (local model or any OpenAI-compatible server). |
-| `cv_insights.py` | Statistics, completeness score and suggestions computed from a parsed resume. |
-| `app.py` | HTTP service (FastAPI): web interface, `/parse`, `/health`, `/docs`. |
-| `ui/index.html` | The web interface (one self-contained file, no external assets). |
-| `samples/` | Example resumes (public templates) used by the tests and the preview. |
-| `run.bat` | Windows: start the service and open the browser. |
-| `tests/test_parser.py` | Regression tests (49). |
-| `docs/` | Project page, interactive preview and screenshots (GitHub Pages). |
-| `Dockerfile` | Container image with Tesseract included. |
-
-## Install
-
 ```
-python -m venv venv
-venv\Scripts\python.exe -m pip install -r requirements.txt
+file
+ → extract      Docling and/or pdfplumber, python-docx, Tesseract for scans
+ → lines        reading order, columns, tables
+ → sections     heading patterns → heading dictionary → MiniLM for unknown headings
+ → entries      one block per job, degree or project
+ → fields       title, company, dates, degree, school, skills ...
+ → models       NER → GLiNER + JobBERT (optional)
+ → checks       relations → whole-resume check → strict section check
+ → evidence     page, method, confidence and review list for each value
+ → JSON + insights
 ```
 
-Scanned PDFs and images also need the Tesseract engine:
-`winget install UB-Mannheim.TesseractOCR` (Windows) or `apt-get install tesseract-ocr` (Linux).
-If it is installed somewhere unusual, set `TESSERACT_CMD` to the full path of the executable.
+If an optional model is missing or fails, the parser adds a warning and continues with the rules.
 
-## Command line
+## Optional models
 
+| Model | Used for | Install |
+|---|---|---|
+| [Docling](https://github.com/docling-project/docling) | Page layout, tables, OCR | `requirements-docling.txt` |
+| [oksomu/resume-ner](https://huggingface.co/oksomu/resume-ner) | Names, titles, companies, dates, skills | `requirements-ner.txt` |
+| [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) | Unknown section headings | comes with `requirements-gliner.txt` |
+| [GLiNER medium v2.1](https://huggingface.co/urchade/gliner_medium-v2.1) | Title and company in the Experience section | `requirements-gliner.txt` |
+| [JobBERT-v2](https://huggingface.co/TechWolf/JobBERT-v2) | Checks whether a phrase reads like a job title | `requirements-gliner.txt` |
+
+Set up GLiNER and JobBERT once (the `models/` folder is not in git):
+
+```powershell
+venv\Scripts\python.exe -m pip install -r requirements-gliner.txt
+venv\Scripts\hf.exe download urchade/gliner_medium-v2.1 --local-dir models\gliner_medium-v2.1
+venv\Scripts\hf.exe download TechWolf/JobBERT-v2 --local-dir models\JobBERT-v2
 ```
-venv\Scripts\python.exe cvparsing.py resume.pdf                 # -> resume.parsed.json
-venv\Scripts\python.exe cvparsing.py folder_of_cvs -o out_dir   # batch
-venv\Scripts\python.exe cvparsing.py resume.pdf --stdout
-venv\Scripts\python.exe cvparsing.py resume.pdf --debug         # show lines and sections
-venv\Scripts\python.exe cvparsing.py resume.pdf --ner           # fill gaps with the NER model
-venv\Scripts\python.exe cvparsing.py resume.pdf --llm           # with LLM refinement
-venv\Scripts\python.exe cvparsing.py resume.pdf --extractor docling   # force Docling
+
+JobBERT also needs the "Job Titles" list of the [O*NET database](https://www.onetcenter.org/database.html),
+saved as `models\job_titles\job_titles.csv`. Thresholds and paths are in `model_config.json`.
+
+Keep the versions in `requirements-gliner.txt`: newer `transformers` and `torch` releases don't work
+with this GLiNER version.
+
+## Usage
+
+### Command line
+
+```powershell
+venv\Scripts\python.exe cvparsing.py resume.pdf                # writes resume.parsed.json
+venv\Scripts\python.exe cvparsing.py folder_of_cvs -o out_dir  # a whole folder
+venv\Scripts\python.exe cvparsing.py resume.pdf --stdout       # print the JSON
+venv\Scripts\python.exe cvparsing.py resume.pdf --ner          # with the NER model
+venv\Scripts\python.exe cvparsing.py resume.pdf --debug        # show lines and sections
 ```
 
-## Library
+### Python
 
 ```python
 from cvparsing import parse_resume
+
 data = parse_resume("resume.pdf")
-
-# with the LLM refinement
-from llm_refiner import LLMRefiner, LocalBackend
-data = parse_resume("resume.pdf", refiner=LLMRefiner(LocalBackend()))
+print(data["basic_info"]["name"], len(data["experience"]))
 ```
 
-## Web interface and HTTP service
+### HTTP API
 
-On Windows, double-click `run.bat` (add `llm` and/or `docling` as arguments), or:
-
-```
-venv\Scripts\python.exe -m uvicorn app:app --host 0.0.0.0 --port 8000
+```powershell
+curl.exe -F "file=@resume.pdf" http://localhost:8000/parse
 ```
 
-Then open http://localhost:8000. The service is built with FastAPI; interactive API
-documentation is at http://localhost:8000/docs.
-
-- `GET /` – web interface: drop one or more resumes, read the result as a profile page or as
-  JSON, copy or download it
-- `GET /health` – status, parser version, active LLM
-- `POST /parse` – multipart form with field `file`; returns the JSON. Add `?llm=0` to skip the
-  LLM for one request, `?extractor=native|docling|auto` to choose the extraction.
-
-```
-curl -F "file=@resume.pdf" http://localhost:8000/parse
-```
-
-Errors: `400` no file, `413` too large, `415` unsupported type, `422` unreadable or empty file.
-
-The service has no authentication and keeps nothing on disk (uploads are deleted after
-parsing). Put it behind your own gateway or reverse proxy before exposing it to a network.
-
-### Settings (environment variables)
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `PORT` | `8000` | Port used by `python app.py` and the Docker image |
-| `MAX_UPLOAD_MB` | `10` | Upload size limit |
-| `CV_NER` | `off` | `on` loads the NER model at start-up (`run.bat ner` sets it) |
-| `CV_NER_MODEL` | `oksomu/resume-ner` | Hugging Face repo id, or a local folder with `config.json`, `tokenizer.json`, `onnx/model.onnx` |
-| `CV_NER_QUANTIZED` | `0` | `1` uses the int8 model (65 MB instead of 260 MB, slightly less exact) |
-| `CV_NER_MIN_SCORE` | `0.80` | Minimum confidence for a span (skills always need 0.90) |
-| `CV_LLM_BACKEND` | `off` | `off`, `local` or `api` |
-| `CV_LLM_MODEL` | `Qwen/Qwen2.5-1.5B-Instruct` | Model id (local) or model name (api) |
-| `CV_LLM_BASE_URL` | – | OpenAI-compatible base URL, e.g. `http://localhost:11434/v1` |
-| `CV_LLM_API_KEY` | – | Bearer token for the api backend, if it needs one |
-| `CV_LLM_DEVICE` | auto | `cuda` or `cpu` for the local backend |
-| `TESSERACT_CMD` | auto | Path to `tesseract` if it is not on `PATH` |
-| `CV_EXTRACTOR` | `auto` | `auto`, `native` or `docling` (see below) |
-| `CV_DOCLING_OCR` | `1` | `0` stops Docling from running OCR on scanned pages |
-| `CV_DOCLING_PRELOAD` | `0` | `1` loads the Docling models at start-up instead of on first use |
-
-## Docling fallback
-
-[Docling](https://github.com/docling-project/docling) runs a layout model, table-structure
-recognition and OCR. It is optional: `pip install -r requirements-docling.txt` (adds PyTorch and
-a few hundred MB of models, downloaded on first use; about 1–5 s per page on a CPU).
-
-The native extraction stays first because it keeps fonts and positions, which the rules rely on.
-With `CV_EXTRACTOR=auto` (the default) and Docling installed, a PDF or image is also read with
-Docling when:
-
-| Reason (`metadata.extraction.fallback_reason`) | When |
+| Endpoint | Purpose |
 |---|---|
-| `tables` | the PDF is built from ruled tables (cells with borders) |
-| `scanned` | the PDF has no text layer and was read with Tesseract |
-| `no_text_layer` | the PDF is a scan and Tesseract is not installed |
-| `little_text` | the native extraction found very little text |
-| `weak_result` | the native result has no experience and no education |
+| `GET /` | Web page |
+| `POST /parse` | Form field `file` → JSON. `?ner=0` and `?gliner=0` skip a model, `?extractor=native\|docling\|auto` picks the reader |
+| `POST /preview` | Shows a `.docx` file as a web page |
+| `GET /health` | Status, and which models are loaded |
+| `GET /docs` | Interactive API documentation |
 
-Both results are scored (entries, dates, sections, name, contacts, skills) and the better one is
-kept; for `tables`, `scanned` and `little_text` Docling wins ties. `metadata.extraction` shows
-which one was used and both scores. Docling table rows are passed to the rules one row per line
-with the cells kept apart, the same way DOCX tables are read. DOCX files already have their
-tables read cell by cell, so they only go through Docling with `CV_EXTRACTOR=docling`.
-
-- `native` never uses Docling.
-- `docling` always uses it (and falls back to the native result if it fails).
-
-## The NER refinement
-
-[`oksomu/resume-ner`](https://huggingface.co/oksomu/resume-ner) is a small DistilBERT model
-(Apache-2.0) that tags words as NAME, EMAIL, PHONE, LOCATION, COMPANY, TITLE, DATE, DEGREE,
-FIELD, INSTITUTION, SKILL, CERT or LANGUAGE. It runs with onnxruntime: no PyTorch, no language
-model, about 0.1–1 s per resume on a CPU. Install with `pip install -r requirements-ner.txt`;
-the model (about 260 MB) downloads on first use. Start with `run.bat ner`, `CV_NER=on` or `--ner`.
-
-The rules stay in charge. NER only **fills fields the rules left empty** and never overwrites a
-value they found:
-
-- name, email, phone and location, from spans near the top of the resume;
-- a missing job title or company, from that entry's own lines;
-- a missing institution, degree or field of study;
-- skills mentioned in the text but not listed (confidence 0.90 or more, pieces of longer
-  capitalised phrases dropped), under the `Detected (NER)` skill category;
-- certifications and languages, only when the rules found none.
-
-Every value is a span cut out of the resume text. `metadata.ner` lists what was filled.
-The model is English only and weaker on OCR text. `?ner=0` skips it for one API request.
-
-## The LLM refinement
-
-It is off by default. When on, the model is asked two narrow questions:
-
-1. for each education entry: which words are the institution, the degree and the field;
-2. for a job entry, only when the rules left the title or company empty: which is which.
-
-Dates, sections, bullets, skills and contacts always come from the rules. Each answer is checked
-against the entry's own text and discarded if it is not a literal copy, so the model cannot add
-content that is not in the resume. If the model fails, the rule-based result is returned with a
-warning in `metadata.warnings`.
-
-- `local` runs the model on this machine with `transformers`
-  (`pip install -r requirements-llm.txt`). The default model is about 3 GB and is downloaded on
-  first use. Resumes stay on the machine.
-- `api` sends the entry text to the server you configure. With a hosted provider this means
-  personal data leaves your infrastructure; use a self-hosted server (Ollama, llama.cpp, vLLM) if
-  that is not acceptable.
-
-## Insights
-
-`POST /parse` also returns an `insights` block, shown in the interface's Insights tab:
-
-- **Completeness score** out of 100 from a 15-point checklist (contact details, summary, dated
-  positions, bullet points, quantified results, skills, education, length). It measures whether
-  the resume contains what recruiters and screening software look for, not the candidate.
-- **Career**: years of experience, positions, employers, average and longest tenure, a timeline,
-  and gaps of four months or more (gaps that fall during studies are marked as such).
-- **Skills**: counts by category, which listed skills actually appear in the experience, and
-  skills used in the experience but missing from the skills section.
-- **Writing**: share of bullets with a number, share starting with an action word, length.
-- **Suggestions**: one line of advice for each failed check.
-
-From Python: `from cv_insights import analyze; analyze(parse_resume("resume.pdf"))`.
-
-## Docker
-
-```
-docker build -t resume-parser .
-docker run -p 8000:8000 resume-parser
-
-# with the local model (CPU build of torch; mount a volume so the model is downloaded once)
-docker build --build-arg WITH_LLM=1 -t resume-parser-llm .
-docker run -p 8000:8000 -e CV_LLM_BACKEND=local -v cv_models:/models resume-parser-llm
-
-# with the Docling fallback
-docker build --build-arg WITH_DOCLING=1 -t resume-parser-docling .
-docker run -p 8000:8000 -v cv_models:/models resume-parser-docling
-```
-
-## Tests
-
-```
-venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-venv\Scripts\python.exe -m pytest tests -q
-```
+Errors: `400` no file, `413` too large, `415` unsupported type, `422` unreadable or empty.
 
 ## Output
 
-Top-level keys: `basic_info` (name, job_title, contacts, location), `summary`, `skills`
-(`flat`, `structured` by the resume's own categories, `categorized` by a built-in taxonomy),
-`experience`, `education`, `projects`, `certifications`, `languages`, `awards`, `publications`,
-`volunteer`, `activities`, `interests`, `references`, `other_sections`,
-`total_experience_years`, `metadata` (sections found, warnings, LLM usage).
+Shortened example with made-up data:
 
-Dates are ISO strings (`2021-03` or `2021`); `is_current` marks open-ended ranges.
+```json
+{
+  "user_id": "resume",
+  "basic_info": {
+    "name": "Asha Rao",
+    "job_title": "Design Engineer",
+    "contacts": {"email": "asha.rao@example.com"}
+  },
+  "experience": [
+    {
+      "title": "Design Engineer",
+      "company": "Example Engineers Pvt. Ltd",
+      "location": "Mumbai",
+      "start_date": "2020-10",
+      "end_date": null,
+      "is_current": true,
+      "bullets": ["Designed fire-fighting systems"]
+    }
+  ],
+  "education": [
+    {"degree": "B.Tech", "field_of_study": "Mechanical Engineering", "end_date": "2015"}
+  ],
+  "total_experience_years": 6.2,
+  "metadata": {"warnings": []}
+}
+```
+
+Other keys: `summary`, `skills`, `projects`, `certifications`, `languages`, `awards`, `publications`,
+`volunteer`, `activities`, `interests`, `references`, `other_sections`. The API also adds `insights`.
+Dates are `YYYY-MM`, or `YYYY` when the month is unknown.
+
+## Accuracy
+
+Measured on 160 real resumes on 17 December 2026 with Docling + NER, before GLiNER and JobBERT were
+added. The reference was created with Gemini and **not checked by hand**, so it contains some
+mistakes of its own.
+
+| Field | Precision | Recall | F1 |
+|---|---|---|---|
+| Phone | 100.0% | 96.6% | 98.3% |
+| Email | 96.8% | 95.0% | 95.9% |
+| Name | 94.8% | 91.9% | 93.3% |
+| Degree | 87.7% | 70.9% | 78.4% |
+| School | 81.8% | 69.0% | 74.9% |
+| Job start date | 87.6% | 72.6% | 79.4% |
+| Job end date | 70.0% | 58.4% | 63.7% |
+| Job title | 71.2% | 69.1% | 70.1% |
+| Company | 66.3% | 57.9% | 61.8% |
+| Skills | 56.0% | 72.6% | 63.2% |
+
+Contact details are reliable. Work history and skills still need a human look, so don't use the
+output for automatic decisions about candidates.
+
+## Privacy
+
+- **Parsing is local.** No resume text is sent to an online service with the settings above. The
+  models are downloaded from Hugging Face.
+- **The web page keeps results.** Each resume parsed there is also saved as JSON in `debug/`, with the
+  person's details, for troubleshooting. Delete that folder whenever you like. A direct call to
+  `/parse` saves nothing unless you add `?trace=1`.
+- **The evaluation script is different.** `LLM_Eval/llm_generate.py` sends the resumes to Google Gemini
+  to create reference data. Parsing never uses it.
+- **There is no login.** Add your own protection before opening the service to a network.
+- **Never commit real resumes.** `samples/` is for public templates only.
+
+## Settings
+
+Set these as environment variables before starting.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `8000` | Port used by `run.bat` |
+| `MAX_UPLOAD_MB` | `10` | Largest upload |
+| `CV_EXTRACTOR` | Docling if installed, else native | `native`, `docling` or `auto` |
+| `CV_NER` | `off` | NER model (`run.bat ner` turns it on) |
+| `CV_GLINER`, `CV_JOBBERT` | on with `run.bat ner` | `off` skips the model |
+| `CV_SECTION_MINILM` | `auto` | MiniLM for unknown headings |
+| `CV_RELATIONS`, `CV_DOCCHECK`, `CV_SECTION_GUARD`, `CV_EVIDENCE` | `on` | `off` skips that check |
+| `TESSERACT_CMD` | found automatically | Full path to `tesseract` |
+
+## Project structure
+
+| Path | Purpose |
+|---|---|
+| `cvparsing.py` | Main parser and command line |
+| `docling_extractor.py`, `layout_parser.py`, `resume_tables.py` | Reading files, layouts and tables |
+| `section_classifier.py`, `section_headings.json` | Section headings |
+| `company_rules.py`, `company_suffixes.json` | Company names, and jobs written as sentences |
+| `ner_refiner.py`, `gliner_refiner.py`, `title_validator.py` | Optional models |
+| `title_finder.py`, `relations.py` | Job titles inside text; linking title, company and dates |
+| `document_check.py`, `section_guard.py`, `evidence.py` | Final checks, and the source of each value |
+| `cv_insights.py` | Score, timeline and suggestions |
+| `app.py`, `ui/`, `docx_preview.py` | API, web page and Word preview |
+| `automation_json_script/`, `compare_ui/`, `LLM_Eval/` | Batch runs and accuracy comparison |
+| `tests/` | Automated tests |
+
+`llm_refiner.py`, `qwen_verifier.py` and `line_model.py` are experiments and are not needed for normal use.
+
+## Tests
+
+```powershell
+venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+venv\Scripts\python.exe -m pytest -q tests
+```
 
 ## Known limits
 
-- Tuned mainly on English and French resumes; Spanish, German, Italian and Portuguese have
-  header and date coverage only. Right-to-left scripts are not supported.
-- Education entries typed as one unformatted line are the least reliable field without the LLM.
-- Scanned documents lose bold and font-size information, so header and entry detection is
-  weaker on them than on digital files.
-- Legacy `.doc` files need Apache Tika (Java); convert them to `.docx` or PDF instead.
+- Several jobs written in one paragraph can stay together as one entry (marked for review).
+- Scans are less accurate, because font sizes and bold text are lost.
+- The NER model is English only. Right-to-left scripts are not supported.
+- Old `.doc` files need Apache Tika (Java). Converting them to `.docx` works better.
 
-## Licence
+## Credits and licence
 
-MIT, see [LICENSE](LICENSE). The resumes in `samples/` are publicly available templates and
-examples, included only to test and demonstrate the parser.
+MIT, see [LICENSE](LICENSE). Based on [resume-parser](https://github.com/MenjliAymen/resume-parser) by MenjliAymen.
+
+The models and data have their own licences. The job-title check uses the O\*NET® Database by the
+U.S. Department of Labor, Employment and Training Administration (USDOL/ETA), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The list was modified (cleaned and extended);
+USDOL/ETA has not approved, endorsed or tested these changes. O\*NET® is a trademark of USDOL/ETA.
