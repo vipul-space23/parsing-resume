@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, File, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 import cvparsing
 import docling_extractor
@@ -54,6 +54,8 @@ _llm_error: Optional[str] = None
 _ner = None                           # ner_refiner.NERRefiner when CV_NER=on
 _ner_error: Optional[str] = None
 _docling_error: Optional[str] = None
+_gliner = None                        # gliner_refiner.GLiNERRefiner (GLiNER and / or JobBERT)
+_gliner_errors: dict = {}
 _line = None                          # line_model.LineRefiner when CV_LINE_MODEL=on
 _line_error: Optional[str] = None
 _verifier = None                      # qwen_verifier.VerifierRefiner when CV_VERIFY=on
@@ -85,6 +87,17 @@ def _load_ner() -> None:
     except Exception as exc:  # noqa: BLE001 - the service still works without the model
         _ner_error = str(exc)
         logger.error("NER refinement disabled: %s", exc)
+
+
+def _load_gliner() -> None:
+    """GLiNER and JobBERT, once at start-up (CV_GLINER=on, CV_JOBBERT=on). They run after NER."""
+    global _gliner, _gliner_errors
+    try:
+        from gliner_refiner import models_from_env
+        _gliner, _gliner_errors = models_from_env()
+    except Exception as exc:  # noqa: BLE001 - the service still works without the models
+        _gliner_errors = {"gliner": str(exc)}
+        logger.warning("GLiNER / JobBERT disabled: %s", exc)
 
 
 def _load_line_model() -> None:
@@ -128,6 +141,7 @@ def _load_docling() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _load_ner()
+    _load_gliner()
     _load_line_model()
     _load_llm()
     _load_verifier()
@@ -156,6 +170,10 @@ def health() -> dict:
         "llm_error": _llm_error,
         "ner": _ner.model.name if _ner else None,
         "ner_error": _ner_error,
+        "gliner": _gliner.model.name if _gliner and _gliner.model else None,
+        "gliner_error": _gliner_errors.get("gliner"),
+        "jobbert": _gliner.validator.name if _gliner and _gliner.validator else None,
+        "jobbert_error": _gliner_errors.get("jobbert"),
         "line_model": _line.model.name if _line else None,
         "line_model_error": _line_error,
         "verifier": _verifier.model.name if _verifier else None,
@@ -185,6 +203,30 @@ def _save_upload(upload: UploadFile, ext: str) -> Optional[str]:
     return tmp
 
 
+@app.post("/preview")
+def preview(file: Optional[UploadFile] = File(None, description="A Word file (.docx)")):
+    """The Word file as a web page (docx_preview.py, python-docx). Nothing is stored."""
+    if file is None or not file.filename:
+        return _error(400, "Send the resume as multipart form field 'file'.")
+    if Path(file.filename).suffix.lower() != ".docx":
+        return _error(415, "Only .docx files have a web preview.")
+    tmp = _save_upload(file, ".docx")
+    if tmp is None:
+        return _error(413, "File too large.")
+    try:
+        import docx_preview
+        return HTMLResponse(docx_preview.to_html(tmp), headers={
+            "Content-Security-Policy": "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox allow-popups"})
+    except Exception as exc:  # noqa: BLE001 - the UI shows the plain text instead
+        logger.warning("preview failed for %s: %s", file.filename, exc)
+        return _error(422, "This Word file cannot be shown.")
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 # A plain `def` endpoint: FastAPI runs it in its thread pool, so the CPU-bound parsing
 # does not block the event loop and several requests can be parsed at once.
 @app.post("/parse")
@@ -192,6 +234,7 @@ def parse(
     file: Optional[UploadFile] = File(None, description="The resume file"),
     llm: str = Query("1", description="0 skips the LLM refinement for this request"),
     ner: str = Query("1", description="0 skips the NER refinement for this request"),
+    gliner: str = Query("1", description="0 skips GLiNER and JobBERT for this request"),
     line: str = Query("1", description="0 skips the line model (MiniLM + BiLSTM) for this request"),
     extractor: Optional[str] = Query(None, description="auto, native or docling"),
     verify: str = Query("1", description="0 skips the Qwen verifier for this request"),
@@ -207,9 +250,10 @@ def parse(
         return _error(400, "extractor must be auto, native or docling.")
     use_llm = _refined is not None and llm.lower() not in ("0", "false", "no")
     use_ner = _ner is not None and ner.lower() not in ("0", "false", "no")
+    use_gliner = _gliner is not None and gliner.lower() not in ("0", "false", "no")
     use_line = _line is not None and line.lower() not in ("0", "false", "no")
     use_verify = _verifier is not None and verify.lower() not in ("0", "false", "no")
-    refiners = ([_ner] if use_ner else []) + ([_line] if use_line else []) \
+    refiners = ([_ner] if use_ner else []) + ([_gliner] if use_gliner else []) + ([_line] if use_line else []) \
         + ([_refined.refiner] if use_llm else []) \
         + ([_verifier] if use_verify else [])
     parser = cvparsing.ResumeParser(refiners or None)     # cheap: only holds references

@@ -26,7 +26,18 @@ body { margin: 0; background: var(--bg); color: var(--ink);
   font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif; }
 h1, h2, h3, p { margin: 0; }
 button { font: inherit; cursor: pointer; }
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px 56px; }
+.wrap { max-width: 1680px; margin: 0 auto; padding: 0 20px 56px; }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: start; }
+.split > .pane { min-width: 0; }
+.preview { position: sticky; top: 0; height: calc(100vh - 24px); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; background: var(--chip); border-radius: 0 0 0 12px; }
+.preview .ph { font-size: 12.5px; color: var(--muted); padding: 6px 12px; border-bottom: 1px solid var(--line);
+  display: flex; gap: 8px; align-items: center; }
+.preview .ph a { margin-left: auto; color: var(--accent); }
+.preview iframe, .preview .imgbox { flex: 1; width: 100%; border: 0; background: #fff; }
+.preview .imgbox { overflow: auto; } .preview .imgbox img { width: 100%; display: block; }
+.preview pre.json { flex: 1; margin: 0; overflow: auto; border-radius: 0; }
+@media (max-width: 1100px) { .split { grid-template-columns: 1fr; } .preview { position: static; height: 70vh; border-right: 0; } }
 
 header.top { display: flex; align-items: center; gap: 14px; padding: 22px 0 18px; flex-wrap: wrap; }
 .logo { width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
@@ -81,6 +92,9 @@ header.top .sub { color: var(--muted); font-size: 13px; }
 .tabs .spacer { flex: 1; }
 .steps { padding: 14px 18px; } .step { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 10px; padding: 8px 12px; }
 .step > summary { cursor: pointer; } .steps details details { margin: 6px 0 6px 8px; }
+.v-agree, .v-pass { color: var(--ok); font-weight: 600; } .v-disagree, .v-fail { color: var(--bad); font-weight: 600; }
+.v-weak, .v-unknown, .v-silent { color: var(--warn); } .v-n\/a, .v-not_run { color: var(--muted); }
+tr.rv td { background: var(--warn-soft); }
 .tscroll { overflow: auto; max-height: 420px; margin: 6px 0; }
 table.tr { border-collapse: collapse; font-size: 12.5px; } table.tr td, table.tr th { border: 1px solid var(--line); padding: 4px 6px; vertical-align: top; text-align: left; white-space: pre-wrap; max-width: 420px; }
 pre.json.small { max-height: 360px; font-size: 12px; padding: 8px 10px; } .tbl { margin: 8px 0 16px; }
@@ -408,6 +422,12 @@ function renderOverview(d) {
     el("dt", null, "Read with"), el("dd", null, (meta.backend || "") + (meta.pages ? " · " + meta.pages + " page(s)" : "")),
     el("dt", null, "Sections found"), el("dd", null, (meta.sections_detected || []).map((s) => s.title || s.type).join(", ") || "none"),
     el("dt", null, "NER model"), el("dd", null, nerText),
+    el("dt", null, "Checked"), el("dd", null, meta.evidence ? (meta.evidence.fields || []).length + " values · "
+      + (meta.evidence.summary || {}).conflicts + " conflict(s)"
+      + ((meta.evidence.review || []).length ? " · check: " + meta.evidence.review.slice(0, 8).join(", ")
+        + (meta.evidence.review.length > 8 ? " …" : "") : " · nothing to review")
+      + (meta.relations && (meta.relations.changes || []).length ? " · " + meta.relations.changes.length
+        + " repair(s) by linking" : "") : "not run"),
     el("dt", null, "Language model"), el("dd", null, llm ? llm.model + " · " + llm.fields_changed + " field(s) changed in " + llm.seconds + " s" : "not used"),
     el("dt", null, "Time"), el("dd", null, (meta.seconds !== undefined ? meta.seconds + " s" : "")))));
   return out;
@@ -607,7 +627,68 @@ function renderSteps(it) {
   out.append(step(5, ner ? "NER compared with the rules: " + JSON.stringify(ner.agreement || {}) : "NER: not used (tick the NER box)", !!ner,
     ner ? grid((ner.comparison || []).map((c) => [c.field, c.rule, c.ner, c.ner_confidence, c.selected, c.status, c.reason, c.review ? "review" : ""]),
       ["field", "rule value", "NER value", "conf.", "selected", "status", "why", ""]) : ""));
-  out.append(step(6, "Final JSON (after NER + insights)", false,
+  const gl = m.gliner, jb = m.jobbert;
+  const glRows = ((gl && gl.entries) || []).flatMap((e) => e.entities.map((x) => [e.field, x.kind, x.text, x.score, x.decision]));
+  out.append(step("5b", gl ? "GLiNER on the Experience section: " + glRows.length + " found, "
+      + glRows.filter((x) => String(x[4]).startsWith("used")).length + " used (" + gl.seconds + " s)" : "GLiNER: not used", !!gl,
+    el("p", {class: "hint"}, "gliner_refiner.py: titles, companies, dates and places in the header, description and bullets. "
+      + "Used only when the rule value is empty or fails a check, and the text shows that it is this person's job."),
+    gl ? grid(glRows, ["job", "label", "text", "score", "decision"]) : ""));
+  out.append(step("5c", jb ? "JobBERT title check: " + (jb.checks || []).length + " phrase(s)" + (jb.error ? " · failed: " + jb.error : "")
+      : "JobBERT: not used", !!jb,
+    el("p", {class: "hint"}, "title_validator.py: how close the phrase is to a known job title. It is one vote, not a decision"
+      + (jb ? ": strong from " + jb.strong + ", weak below " + jb.weak : "") + "."),
+    jb ? grid((jb.checks || []).map((c) => [c.text, c.score, c.vote, c.match]), ["phrase", "score", "vote", "closest known title"]) : "",
+    jb ? el("p", {class: "hint"}, "Known titles include information from the O*NET 31.1 Database by the U.S. Department of Labor, "
+      + "Employment and Training Administration (USDOL/ETA), used under the CC BY 4.0 license and modified. O*NET® is a trademark of "
+      + "USDOL/ETA, which has not approved, endorsed, or tested these modifications.") : ""));
+  const rel = m.relations;
+  out.append(step(6, rel ? "Linking and repair: " + (rel.changes || []).length + " change(s), "
+      + (rel.review || []).length + " to review" : "Linking and repair: not run", !!(rel && (rel.changes || []).length),
+    el("p", {class: "hint"}, "relations.py: which title, company and dates belong together (header lines, same row of the page, "
+      + "table rows, NER labels); a sentence is never a title / company / project name; education repair; duplicates."),
+    rel ? grid((rel.changes || []).map((c) => [c.field, c.old, c.new, c.reason, c.line]),
+      ["field", "before", "after", "why", "line"]) : "",
+    rel && (rel.review || []).length ? el("p", {class: "hint"}, "Flagged for review (not guessed):") : "",
+    rel && (rel.review || []).length ? grid(rel.review.map((r) => [r.field, r.reason]), ["field", "reason"]) : ""));
+  const dc = m.document;
+  out.append(step("6b", dc ? "Whole-resume check: " + (dc.changes || []).length + " change(s), "
+      + (dc.review || []).length + " to review" : "Whole-resume check: not run", !!(dc && ((dc.changes || []).length || (dc.review || []).length)),
+    el("p", {class: "hint"}, "document_check.py: every part checked against the rest: one company written two ways, "
+      + "several current jobs, claimed years vs job dates, impossible dates, empty headline, a job read as a project. "
+      + "Sections moved by their content (MiniLM + rules) are in step 3 (method content_minilm)."),
+    dc && (dc.changes || []).length ? grid(dc.changes.map((c) => [c.field, c.old, c.new, c.reason]), ["field", "before", "after", "why"]) : "",
+    dc && (dc.review || []).length ? grid(dc.review.map((r) => [r.field, r.reason]), ["field", "to check"]) : ""));
+  const sg = m.section_guard;
+  out.append(step("6c", sg ? "Strict section check: " + (sg.changes || []).length + " change(s), "
+      + (sg.review || []).length + " to review" : "Strict section check: not run", !!(sg && ((sg.changes || []).length || (sg.review || []).length)),
+    el("p", {class: "hint"}, "section_guard.py: skills hold only skills, education only education, and so on. Job duties, companies, "
+      + "degrees, dates and personal details found in the wrong section are moved or taken out; everything taken out is listed here."),
+    sg && (sg.changes || []).length ? grid(sg.changes.map((c) => [c.section, c.value, c.action, c.reason]), ["section", "text", "action", "why"]) : "",
+    sg && (sg.review || []).length ? grid(sg.review.map((r) => [r.section, r.value, r.reason]), ["section", "text", "to check"]) : ""));
+  const ev = m.evidence;
+  const vote = (v) => el("span", {class: "v-" + (v || "n/a")}, v || "n/a");
+  const evRows = ((ev && ev.fields) || []).map((f) => {
+    const c = f.checks || {};
+    return el("tr", {class: f.status === "review" || f.status === "not_found" ? "rv" : null},
+      ...[f.field, f.value, f.page, f.line, f.method, f.confidence].map((v) => el("td", null, v == null ? "" : String(v))),
+      ...["rules", "ner", "section", "layout", "bilstm", "gliner", "jobbert"].map((k) => el("td", null, vote(c[k]),
+        f.scores && f.scores[k] != null ? " " + Number(f.scores[k]).toFixed(2) : "")),
+      el("td", null, f.status), el("td", null, f.why || ""), el("td", null, f.original || ""));
+  });
+  const sm = (ev && ev.summary) || {};
+  out.append(step(7, ev ? "Final cross-check: " + (ev.fields || []).length + " values · " + (sm.conflicts || 0)
+      + " conflict(s) · " + (ev.review || []).length + " to review" : "Final cross-check: not run", !!(ev && (ev.review || []).length),
+    el("p", {class: "hint"}, "evidence.py: every final value, where it was found (page, line, method) and the vote of each part: "
+      + "rules (field check), NER (label on that text), section (regex / MiniLM heading of its line), layout (found in the "
+      + "document), BiLSTM (the trained line model reads the line as the same role), GLiNER (label on that text; source = it "
+      + "supplied the value, so it has no vote), JobBERT (is it a job title). Agreement raises the confidence, "
+      + "disagreement lowers it and sends the value to review."),
+    ev ? el("div", {class: "tscroll"}, el("table", {class: "tr"},
+      el("thead", null, el("tr", null, ["field", "value", "page", "line", "method", "conf.", "rules", "NER", "section",
+        "layout", "BiLSTM", "GLiNER", "JobBERT", "status", "why", "original line"].map((h) => el("th", null, h)))),
+      el("tbody", null, evRows))) : ""));
+  out.append(step(8, "Final JSON (after NER, linking, cross-check + insights)", false,
     el("p", {class: "hint"}, "Experience"), grid(entryRows(d.experience, EXP), EXP),
     el("p", {class: "hint"}, "Education"), grid(entryRows(d.education, EDU), EDU),
     el("p", {class: "hint"}, "Full JSON: see the JSON tab." + (m.debug_file ? " Saved to " + m.debug_file : ""))));
@@ -620,7 +701,8 @@ function render() {
   const it = items[current];
   if (!it) { main.append($("emptyTpl").content.cloneNode(true)); return; }
   if (it.state === "busy") {
-    main.append(el("div", {class: "busy"}, el("div", {class: "spinner"}), "Parsing " + it.name + " …"));
+    const busy = el("div", {class: "busy"}, el("div", {class: "spinner"}), "Parsing " + it.name + " …");
+    main.append(showPreview && it.url ? el("div", {class: "split"}, renderPreview(it), el("div", {class: "pane"}, busy)) : busy);
     return;
   }
   if (it.state === "error") {
@@ -642,12 +724,41 @@ function render() {
     onclick: () => { tab = id; render(); }}, label);
   main.append(el("div", {class: "tabs", role: "tablist"},
     tabBtn("overview", "Overview"), tabBtn("insights", "Insights"), tabBtn("steps", "Pipeline steps"), tabBtn("json", "JSON"),
-    el("span", {class: "spacer"}), el("button", {class: "btn", onclick: () => window.print()}, "Print"), copyBtn, saveBtn));
+    el("span", {class: "spacer"}),
+    it.url ? el("button", {class: "btn", onclick: () => { showPreview = !showPreview; render(); }},
+      showPreview ? "Hide resume" : "Show resume") : "",
+    el("button", {class: "btn", onclick: () => window.print()}, "Print"), copyBtn, saveBtn));
   tipBox.hidden = true;
-  if (tab === "json") main.append(el("pre", {class: "json"}, jsonText));
-  else if (tab === "insights") main.append(...renderInsights(it.data));
-  else if (tab === "steps") main.append(renderSteps(it));
-  else main.append(...renderOverview(it.data));
+  const pane = el("div", {class: "pane"});
+  if (tab === "json") pane.append(el("pre", {class: "json"}, jsonText));
+  else if (tab === "insights") pane.append(...renderInsights(it.data));
+  else if (tab === "steps") pane.append(renderSteps(it));
+  else pane.append(...renderOverview(it.data));
+  main.append(showPreview && it.url ? el("div", {class: "split"}, renderPreview(it), pane) : pane);
+}
+
+// ---------------------------------------------------------------- the original resume, left side
+let showPreview = true;
+function renderPreview(it) {
+  const name = it.name.toLowerCase();
+  const isPdf = it.type === "application/pdf" || name.endsWith(".pdf");
+  const isImg = it.type.startsWith("image/") && !/\.tiff?$/.test(name);   // browsers cannot show TIFF
+  const isText = /\.(txt|md)$/.test(name);
+  const head = el("div", {class: "ph"}, el("b", null, "Resume"), it.name,
+    el("a", {href: it.webUrl || it.url, target: "_blank", rel: "noopener"}, "Open in new tab"));
+  let body;
+  if (isPdf || isText) body = el("iframe", {src: it.url + (isPdf ? "#view=FitH" : ""), title: "Resume " + it.name});
+  else if (isImg) body = el("div", {class: "imgbox"}, el("img", {src: it.url, alt: "Resume " + it.name}));
+  else if (it.webUrl)       // DOCX: the web page made by /preview; sandboxed, no scripts
+    body = el("iframe", {src: it.webUrl, sandbox: "allow-popups", title: "Resume " + it.name});
+  else {                    // DOC / RTF / ODT / HTML: the text exactly as the parser read it
+    const runs = (it.trace && it.trace.runs) || [];
+    const lines = runs.length ? runs[runs.length - 1].lines : [];
+    body = el("pre", {class: "json small"}, lines.length
+      ? "This file type cannot be shown by the browser. Text as the parser read it:\n\n" + lines.join("\n")
+      : (it.state === "busy" ? "Reading the file …" : "This file type cannot be shown by the browser."));
+  }
+  return el("div", {class: "preview"}, head, body);
 }
 
 function renderHistory() {
@@ -660,17 +771,31 @@ function renderHistory() {
 }
 
 // ---------------------------------------------------------------- upload
+// Word files: the server turns them into a web page (python-docx); on failure the text is shown
+async function loadWordPreview(it, file) {
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const resp = await fetch("/preview", {method: "POST", body: form});
+    if (!resp.ok) return;
+    it.webUrl = URL.createObjectURL(new Blob([await resp.text()], {type: "text/html"}));
+    if (items[current] === it) render();
+  } catch (e) { /* the text view stays */ }
+}
+
 async function parseFile(file) {
-  const it = {name: file.name, state: "busy"};
+  const it = {name: file.name, state: "busy", url: URL.createObjectURL(file), type: file.type || ""};
   items.push(it);
   current = items.length - 1;
   render(); renderHistory();
+  if (/\.docx$/i.test(file.name)) loadWordPreview(it, file);
   const form = new FormData();
   form.append("file", file);
   const useLlm = llmAvailable && $("llm").checked;
   const useNer = nerAvailable && $("ner").checked;
   try {
-    const resp = await fetch("/parse?trace=1&llm=" + (useLlm ? "1" : "0") + "&ner=" + (useNer ? "1" : "0"),
+    const resp = await fetch("/parse?trace=1&llm=" + (useLlm ? "1" : "0") + "&ner=" + (useNer ? "1" : "0")
+                             + "&gliner=" + (useNer ? "1" : "0"),
                              {method: "POST", body: form});
     const data = await resp.json().catch(() => ({error: "The server returned an unreadable answer."}));
     if (!resp.ok) throw new Error(data.error || ("Request failed (" + resp.status + ")"));
@@ -705,6 +830,8 @@ window.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.fi
     nerAvailable = Boolean(h.ner);
     $("status").append(el("span", {class: "pill on"}, "Service running"),
       el("span", {class: "pill" + (h.ner ? " on" : "")}, h.ner ? "NER model ready" : "NER model off"),
+      el("span", {class: "pill" + (h.gliner ? " on" : ""), title: h.gliner_error || ""}, h.gliner ? "GLiNER ready" : "GLiNER off"),
+      el("span", {class: "pill" + (h.jobbert ? " on" : ""), title: h.jobbert_error || ""}, h.jobbert ? "JobBERT ready" : "JobBERT off"),
       el("span", {class: "pill" + (h.llm ? " on" : "")}, h.llm ? "Language model ready" : "Language model off"));
     $("foot").textContent = "Parser version " + h.parser_version + (h.ner ? " · NER " + h.ner : "")
       + (h.llm ? " · model " + h.llm : "");

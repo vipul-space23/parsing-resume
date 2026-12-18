@@ -2,7 +2,9 @@
 rem Start the resume parser and open it in the browser.
 rem   run.bat               rules only
 rem   run.bat llm           with the local language model (first start downloads about 3 GB)
-rem   run.bat ner           with the NER model (oksomu/resume-ner, ~260 MB, no LLM)
+rem   run.bat ner           all models, no LLM: NER (oksomu/resume-ner, ~260 MB) + MiniLM headings
+rem                         + MiniLM/BiLSTM line model (when models\line_tagger.pt exists)
+rem                         + GLiNER + JobBERT (Experience; set CV_GLINER=off / CV_JOBBERT=off to skip)
 rem   run.bat docling       Docling as the primary extractor (Docling -> rules -> NER)
 rem   run.bat ner docling   Docling extraction + NER
 rem   run.bat ner docling line     ... + MiniLM/BiLSTM line model after NER (train: line_train.py)
@@ -44,6 +46,15 @@ if defined WANT_DOCLING (
   set CV_DOCLING_PRELOAD=1
   venv\Scripts\python.exe -c "import docling" 2>nul || venv\Scripts\python.exe -m pip install -r requirements-docling.txt || goto :fail
   echo Docling is the primary extractor. The first start downloads its layout/table models.
+)
+
+rem "ner" runs every model: NER + MiniLM headings (forced on) + the BiLSTM line model when trained
+if defined WANT_NER (
+  set CV_SECTION_MINILM=on
+  if exist models\line_tagger.pt set WANT_LINE=1
+  if not defined CV_GLINER set CV_GLINER=on
+  if not defined CV_JOBBERT set CV_JOBBERT=on
+  echo GLiNER + JobBERT for the Experience section: needs requirements-gliner.txt and the models folder.
 )
 
 if defined WANT_LINE (

@@ -1254,3 +1254,491 @@ def test_ner_pick_prefers_a_valid_name_over_a_confident_skill():
     ents = [{"label": "NAME", "text": "MS OFFICE", "start": 0, "end": 9, "score": 0.90},
             {"label": "NAME", "text": "Shweta Honmurgi", "start": 40, "end": 55, "score": 0.70}]
     assert nr.NERRefiner._pick(ents, "NAME", None, 5)["text"] == "Shweta Honmurgi"
+
+
+# ----------------------------------------------------------------- evidence layer (evidence.py)
+_EVID_TEXT = """Jane Roe
+jane.roe@example.com | +1 555 010 2030
+
+EXPERIENCE
+Senior Engineer | Acme Corp | Jan 2020 - Present
+- Built the billing platform used by 2M customers.
+Engineer | Acme Corp | Jun 2016 - Dec 2019
+- Maintained internal tools.
+
+EDUCATION
+B.Sc. in Computer Science, State University, 2016
+"""
+
+
+def test_evidence_locates_entry_fields_in_order():
+    r = PARSER.parse_text(_EVID_TEXT)
+    ev = r["metadata"]["evidence"]
+    by = {f["field"]: f for f in ev["fields"]}
+    assert r["experience"][0]["company"] == r["experience"][1]["company"]
+    # the same company twice maps to each job's own line, not the first one twice
+    assert by["experience[0].company"]["line"] < by["experience[1].company"]["line"]
+    assert by["experience[1].title"]["status"] == "located"
+    assert by["experience[0].date_range"]["original"].startswith("Senior Engineer")
+    assert by["basic_info.contacts.email[0]"]["status"] == "located"
+    assert all(0 < f["confidence"] <= 1 for f in ev["fields"])
+    assert all(f["method"] in ("rules", "table", "ner", "layout") for f in ev["fields"])
+    assert "_lines" not in r and "_text" not in r
+
+
+def test_evidence_flags_values_not_in_the_text():
+    import evidence
+    res = {"_lines": {"lines": [{"text": "Acme Corp", "page": 1}]}, "basic_info": {},
+           "experience": [{"title": "Invented Title", "company": "Acme Corp"}]}
+    by = {f["field"]: f for f in evidence.build(res)["fields"]}
+    assert by["experience[0].company"]["status"] == "located"
+    assert by["experience[0].title"]["status"] == "not_found"
+    assert by["experience[0].title"]["confidence"] < by["experience[0].company"]["confidence"]
+
+
+def test_evidence_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("CV_EVIDENCE", "off")
+    assert "evidence" not in PARSER.parse_text(_EVID_TEXT)["metadata"]
+
+
+# ----------------------------------------------------------------- step 2: false headings
+def test_degree_line_in_caps_is_not_a_section_heading():
+    text = """RAHUL SHARMA
+rahul.sharma@example.com | 9876543210
+
+EDUCATION
+MBA (MARKETING & HUMAN RESOURCES)
+Pune University, 2018
+
+EXPERIENCE
+Sales Manager | Tata Motors | Jan 2019 - Present
+- Managed dealer network.
+"""
+    r = PARSER.parse_text(text)
+    assert not any("MBA" in str(s) for s in r["other_sections"] or [])
+    assert any("MBA" in (e.get("degree") or "") for e in r["education"])
+
+
+def test_new_dictionary_headings():
+    import section_classifier as sc
+    for h, kind in (("Assignments Handled", "experience"), ("Software Known", "skills"),
+                    ("Personal Dossier", "contact")):
+        assert sc.classify(h, [], use_semantic=False)["section"] == kind
+
+
+# ----------------------------------------------------------------- step 4-6: relations.py
+def _rel(entries, lines):
+    import relations
+    res = {"experience": entries, "_lines": {"lines": [
+        {"text": t, "page": 1, "top": top, "bottom": top + 10, "x0": x0, "x1": x0 + 200}
+        for t, top, x0 in lines]}}
+    return res, relations.refine(res)
+
+
+def test_relations_strip_till_date_and_fill_dates():
+    res, log = _rel([{"title": "Software Engineer (Jan 2020 - Till Date)", "company": "Acme Pvt Ltd",
+                      "date_range": None}],
+                    [("Software Engineer (Jan 2020 - Till Date)", 0, 0), ("Acme Pvt Ltd", 12, 0)])
+    e = res["experience"][0]
+    assert e["title"] == "Software Engineer"
+    assert e["start_date"] == "2020-01" and e["is_current"]
+
+
+def test_relations_date_on_the_same_row():
+    res, log = _rel([{"title": "Data Analyst", "company": "Acme Pvt Ltd", "date_range": None}],
+                    [("Data Analyst", 0, 0), ("Jun 2018 - Mar 2021", 0, 400), ("Acme Pvt Ltd", 12, 0)])
+    assert res["experience"][0]["start_date"] == "2018-06"
+    assert any("same row" in c["reason"] for c in log["changes"])
+
+
+def test_relations_never_keeps_a_responsibility_as_title():
+    res, log = _rel([{"title": "Managed a team of 12 engineers", "company": "Acme Pvt Ltd",
+                      "date_range": "2019 - 2021"}],
+                    [("Acme Pvt Ltd | Senior Engineer | 2019 - 2021", 0, 0),
+                     ("Managed a team of 12 engineers", 12, 0)])
+    assert res["experience"][0]["title"] == "Senior Engineer"
+
+
+def test_relations_roles_under_one_company_line():
+    res, log = _rel([{"title": "Senior Developer", "company": "Infosys Limited", "date_range": "2020 - 2022"},
+                     {"title": "Developer", "company": None, "date_range": "2018 - 2020"}],
+                    [("Infosys Limited", 0, 0), ("Senior Developer | 2020 - 2022", 12, 0),
+                     ("- Built APIs for banking clients.", 24, 10), ("Developer | 2018 - 2020", 36, 0),
+                     ("- Wrote tests for the payment module.", 48, 10)])
+    assert res["experience"][1]["company"] == "Infosys Limited"
+
+
+def test_relations_rejects_label_lines_and_sentence_pieces():
+    res, log = _rel([{"title": "Developer", "company": None, "date_range": "2018 - 2020"}],
+                    [("Developer | 2018 - 2020", 0, 0), ("Tools : VSCode, XCode", 12, 0),
+                     ("research of various companies,", 24, 0)])
+    assert res["experience"][0]["company"] is None
+    assert any(r["field"] == "experience[0].company" for r in log["review"])
+
+
+def test_relations_merges_exact_duplicates():
+    res, log = _rel([{"title": "Analyst", "company": "Acme Pvt Ltd", "start_date": "2019-01", "bullets": ["a"]},
+                     {"title": "Analyst", "company": "Acme Pvt Ltd", "start_date": "2019-01", "bullets": ["b"]}],
+                    [("Analyst | Acme Pvt Ltd", 0, 0), ("Analyst | Acme Pvt Ltd", 12, 0)])
+    assert len(res["experience"]) == 1 and res["experience"][0]["bullets"] == ["a", "b"]
+
+
+def test_lone_bullet_o_line_is_not_a_project_name():
+    texts = ["Ravi Kumar", "ravi@example.com", "PROJECTS", "Cairn EHS Upgrade | 2021",
+             "o", "Implementation of EHS policy at the construction sites.",
+             "o", "Inspections of camp sites and storage yards."]
+    lines = [cv.Line(text=t, page=1) for t in texts]
+    lines[2] = cv.Line(text="PROJECTS", page=1, heading=True)
+    r = PARSER.parse_document(cv.Document(lines=lines))
+    assert r["projects"] and all((p.get("name") or "") != "o" for p in r["projects"])
+    assert any("Implementation of EHS policy" in b for p in r["projects"] for b in p["bullets"])
+
+
+def test_tab_bullet_o_and_bullet_runs_are_bullets():
+    lines = [cv.Line(text=t, page=1) for t in ["o", "o", "First duty line.", "Second duty line.",
+                                                 "o\tThird duty line."]]
+    out = cv.normalise_lines(lines)
+    assert [l.text for l in out] == ["First duty line.", "Second duty line.", "Third duty line."]
+    assert all(l.marker == "glyph" for l in out)
+
+
+def test_relations_sentence_is_not_a_project_name():
+    import relations
+    res = {"experience": [], "_lines": {"lines": []},
+           "projects": [{"name": "Implementation of the EHS policy at all construction sites.", "bullets": []}]}
+    relations.refine(res)
+    assert res["projects"][0]["name"] is None and res["projects"][0]["bullets"]
+
+
+# ----------------------------------------------------------------- MiniLM headings (full process)
+def test_head_noun_decides_long_headings():
+    import section_classifier as sc
+    for h, kind in (("INFORMATION TECHNOLOGY PROFESSIONAL SUMMARY", "summary"),
+                    ("Overall Experience", "experience"), ("Professional Training attended", "certifications")):
+        r = sc.classify(h, [], use_semantic=True)
+        assert r["section"] == kind and r["method"] in ("head_noun", "dictionary_exact"), (h, r)
+    # entry lines (use_semantic=False) never get it: "Head of Education" is a job title
+    assert sc.classify("Head of Education", [], use_semantic=False)["section"] is None
+
+
+def test_minilm_is_asked_about_unknown_emphasised_headings():
+    import section_classifier as sc
+    sc.set_semantic(sc.SemanticMatcher(sc.get_dictionary(), FakeEncoder()))
+    try:
+        text = """PRIYA NAIR
+priya.nair@example.com | 9876543210
+
+WORK EXPERIENCE
+Analyst | Acme Pvt Ltd | Jan 2020 - Present
+- Built dashboards.
+
+LEARNING JOURNEY
+B.Com, Mumbai University, 2019
+"""
+        r = PARSER.parse_text(text)
+        det = {d["heading"]: d for d in r["metadata"]["section_detection"]}
+        assert det["LEARNING JOURNEY"]["method"] == "minilm"
+        assert r["education"]
+    finally:
+        sc.set_semantic(None)
+
+
+def test_minilm_never_judges_entry_lines():
+    l = cv.Line(text="TATA CONSULTANCY SERVICES LIMITED", page=1)
+    assert not cv._minilm_heading_ok(l, False, [])
+    assert cv._minilm_heading_ok(cv.Line(text="CAREER SNAPSHOT", page=1), False, [])
+
+
+# ----------------------------------------------------------------- education repair (relations.py)
+def test_indian_degrees_are_found():
+    for t, deg in (("PGDM in HR", "PGDM"), ("B.com", "B.com"), ("12 th Science", "12 th"),
+                   ("MMS (Finance)", "MMS"), ("b-Tech", "b-Tech")):
+        d = cv.find_degree(t)
+        assert d and t[d[0]:d[1]] == deg, t
+    assert cv.find_degree("Intermediate level Python") is None
+    assert cv.has_institution("Maharashtra State Board") and not cv.has_institution("member of the board")
+
+
+def test_education_repair():
+    import relations
+    edu = [{"institution": "PGDM in HR", "degree": None, "date_range": "2018 to 2020"},
+           {"institution": "Guru Gobind Singh Indraprastha University (b-Tech)", "degree": None,
+            "date_range": "2013-2017"},
+           {"institution": "MET Institute", "degree": "MMS (Finance)", "date_range": "2021"},
+           {"institution": "Y College", "degree": "Bachelor of Engineering (B.E)", "date_range": "2020"},
+           {"institution": "Expected CTC", "degree": None, "date_range": None}]
+    res = {"experience": [], "education": edu}
+    relations.refine(res)
+    got = [(e["degree"], e["institution"], e.get("field_of_study")) for e in res["education"]]
+    assert got == [("PGDM", None, "HR"), ("b-Tech", "Guru Gobind Singh Indraprastha University", None),
+                   ("MMS", "MET Institute", "Finance"), ("Bachelor of Engineering (B.E)", "Y College", None)]
+
+
+# ----------------------------------------------------------------- final cross-check (evidence.crosscheck)
+def test_crosscheck_all_parts_agree():
+    text = """Ramesh Patil
+ramesh.patil@example.com
+
+WORK EXPERIENCE
+Assistant Manager Mines
+Thriveni Earthmovers Pvt Ltd
+December 2021 - Present
+"""
+    r = PARSER.parse_text(text)
+    by = {f["field"]: f for f in r["metadata"]["evidence"]["fields"]}
+    t = by["experience[0].title"]
+    assert t["checks"] == {"rules": "pass", "ner": "not_run", "section": "agree", "layout": "agree",
+                           "bilstm": "not_run", "gliner": "not_run", "jobbert": "not_run"}
+    assert t["status"] == "located" and t["confidence"] >= 0.9
+    assert by["experience[0].date_range"]["checks"]["rules"] == "pass"
+    assert r["metadata"]["evidence"]["summary"]["conflicts"] == 0
+
+
+def test_crosscheck_flags_ner_and_section_conflicts():
+    import evidence
+    lines = ["SKILLS", "Python Developer", "EXPERIENCE", "Acme Pvt Ltd | Software Engineer | 2020 - 2022"]
+    text = "\n".join(lines)
+    start = text.index("Software Engineer")
+    res = {"_text": text,
+           "_lines": {"lines": [{"text": t, "page": 1, "section": sec} for t, sec in
+                                zip(lines, (None, "skills", None, "experience"))]},
+           "_ner_ents": [{"label": "COMPANY", "text": "Software Engineer", "start": start,
+                          "end": start + 17, "score": 0.95}],
+           "metadata": {"ner": {"comparison": []}}, "basic_info": {},
+           "experience": [{"title": "Software Engineer", "company": "Acme Pvt Ltd"},
+                          {"title": "Python Developer", "company": None}]}
+    ev = evidence.build(res)
+    by = {f["field"]: f for f in ev["fields"]}
+    assert by["experience[0].title"]["checks"]["ner"] == "disagree"
+    assert by["experience[0].title"]["status"] == "review" and "NER says COMPANY" in by["experience[0].title"]["why"]
+    assert by["experience[1].title"]["checks"]["section"] == "disagree"      # found in the skills section
+    assert by["experience[0].company"]["status"] == "located"
+    assert ev["summary"]["conflicts"] == 2
+
+
+def test_duty_list_under_projects_is_not_many_projects():
+    import relations
+    pr = [{"name": None, "bullets": [f"Monitoring of site number {i} for compliance."]} for i in range(8)]
+    pr.append({"name": "Sampark Project", "date_range": "2019", "bullets": []})
+    res = {"experience": [], "projects": pr}
+    relations.refine(res)
+    assert len(res["projects"]) == 2 and len(res["projects"][0]["bullets"]) == 8
+
+
+def test_crosscheck_bilstm_vote():
+    import evidence
+    lines = ["EXPERIENCE", "Software Engineer", "Acme Pvt Ltd"]
+    res = {"_text": "\n".join(lines), "basic_info": {}, "metadata": {},
+           "_lines": {"lines": [{"text": t, "page": 1, "section": s} for t, s in zip(lines, (None, "experience", "experience"))]},
+           "_line_preds": [{"section": "experience", "section_p": 0.9, "roles": {"heading": 0.9}},
+                           {"section": "experience", "section_p": 0.9, "roles": {"title": 0.93, "company": 0.05}},
+                           {"section": "experience", "section_p": 0.9, "roles": {"title": 0.02, "date": 0.9}}],
+           "experience": [{"title": "Software Engineer", "company": "Acme Pvt Ltd"}]}
+    by = {f["field"]: f for f in evidence.build(res)["fields"]}
+    assert by["experience[0].title"]["checks"]["bilstm"] == "agree"
+    assert by["experience[0].company"]["checks"]["bilstm"] == "disagree"
+    assert "BiLSTM reads the line as date" in by["experience[0].company"]["why"]
+
+
+# ----------------------------------------------------------------- title_finder.py: titles inside sentences
+def _job(body):
+    return PARSER.parse_text("Ravi Kumar\nravi@example.com\n\nWORK EXPERIENCE\n\n" + body
+                             + "\n\nEDUCATION\nB.Com, Pune University, 2019\n")
+
+
+def test_title_from_a_long_job_sentence():
+    line = "Currently working as English teacher in ABC Public School since June 2019, teaching grammar to classes 8 to 10."
+    r = _job(line)
+    e = r["experience"][0]
+    assert (e["title"], e["company"]) == ("English Teacher", "ABC Public School")
+    assert line in e["bullets"] and e["start_date"] == "2019-06"      # the sentence is not lost
+    assert r["basic_info"]["job_title"] == "English Teacher"
+
+
+@pytest.mark.parametrize("duty, title", [
+    ("Working as a Senior Accountant in the finance department.", "Senior Accountant"),
+    ("Responsible for GST filing and worked as Accounts Executive for two years.", "Accounts Executive"),
+    ("Joined as Trainee Engineer and later promoted to Production Engineer.", "Production Engineer"),
+    ("Handled payroll and reported to the Finance Manager.", None),
+    ("Trained juniors to work as Sales Executive.", None),
+    ("Worked as a team member on the migration project.", None),
+    ("Designed and tested REST APIs in Java and fixed production bugs.", None)])
+def test_missing_title_is_read_from_the_description(duty, title):
+    r = _job(f"ABC Industries Pvt Ltd\nJan 2020 - Mar 2022\n- {duty}\n- Prepared monthly reports.")
+    e = r["experience"][0]
+    assert e.get("title") == title and duty in e["bullets"]
+    if title:
+        f = next(x for x in r["metadata"]["evidence"]["fields"] if x["field"] == "experience[0].title")
+        assert f["method"] == "description" and f["confidence"] < 0.8        # 0.6 + votes
+
+
+def test_header_title_is_never_replaced_by_the_description():
+    e = _job("Data Analyst | ABC Industries Pvt Ltd | Jan 2020 - Mar 2022\n- Worked as Team Lead for a month.")["experience"][0]
+    assert e["title"] == "Data Analyst"
+
+
+# ----------------------------------------------------------------- docx_preview.py: Word files in the UI
+def test_word_preview(client):
+    import docx
+    d = docx.Document()
+    d.add_heading("Ravi Kumar", 1)
+    d.add_paragraph("Built <script>alert(1)</script> & shipped", style="List Bullet")
+    d.add_table(rows=1, cols=2).rows[0].cells[1].text = "Pune"
+    buf = io.BytesIO()
+    d.save(buf)
+    resp = client.post("/preview", files={"file": ("cv.docx", buf.getvalue())})
+    assert resp.status_code == 200 and "<h1>Ravi Kumar</h1>" in resp.text and "Pune" in resp.text
+    assert "<script>" not in resp.text and "&lt;script&gt;" in resp.text
+    assert client.post("/preview", files={"file": ("cv.docx", b"not a word file")}).status_code == 422
+    assert client.post("/preview", files={"file": ("cv.pdf", b"x")}).status_code == 415
+
+
+@pytest.mark.parametrize("title, found, want", [
+    ("Manager Sales", "Manager", None), ("Area Supervisor (BD)", "Area Supervisor", None),
+    ("Designation: Receptionist cum Admin", "Receptionist", "Receptionist cum Admin"),
+    ("Role :Software Developer.", "Software Developer", "Software Developer"),
+    ("Role : Project Manager & QA", "Project Manager", "Project Manager & QA"),
+    ("Software Engineer for Firstzen Solutions Private Limited to", "Software Engineer", "Software Engineer")])
+def test_complete_titles_are_not_cut(title, found, want):
+    import title_finder
+    assert title_finder.shorten(title, found) == want
+
+
+def test_company_in_the_same_sentence():
+    import title_finder
+    def company(s):
+        return title_finder.find(s)[0]["company"]
+    assert company("Presently Associated with Ananta Landwise Pvt Ltd as a Senior Legal Manager at Fort") == "Ananta Landwise Pvt Ltd"
+    assert company("Worked as Software Engineer for Firstzen Solutions Private Limited to") == "Firstzen Solutions Private Limited"
+    assert company("Working as Software Developer in Friday Media Tech India Pvt. Ltd.") == "Friday Media Tech India Pvt. Ltd."
+    assert company("Worked as Analyst at Blue Asia Atlas Solutions in Chennai") == "Blue Asia Atlas Solutions"
+    assert company("Working as Executive at Lucknow U.P.") is None        # a place, not an employer
+    assert company("Worked as Accountant in Finance department") is None
+
+
+# ----------------------------------------------------------------- GLiNER + JobBERT (fake models, no download)
+class FakeGLiNER:
+    """Finds the given phrases: {phrase: (label, score)}."""
+    name = "fake-gliner"
+
+    def __init__(self, phrases):
+        self.phrases = phrases
+
+    def predict(self, texts):
+        import re                                # every place, like the real model
+        return [[{"label": l, "text": p, "score": s, "start": m.start(), "end": m.end()}
+                 for p, (l, s) in self.phrases.items() for m in re.finditer(re.escape(p), t)] for t in texts]
+
+
+class FakeTitles:
+    name, strong, weak = "fake-jobbert", 0.80, 0.65
+
+    def __init__(self, scores=None, broken=False):
+        self.scores, self.broken = scores or {}, broken
+
+    def check(self, phrase):
+        if self.broken:
+            raise RuntimeError("no model")
+        s = self.scores.get(phrase.lower(), 0.9)
+        return {"text": phrase, "score": s, "match": "x", "vote": "strong" if s >= 0.8 else "weak" if s < 0.65 else "unsure"}
+
+
+def _with_models(body, phrases, titles=None):
+    import gliner_refiner as gr
+    p = cv.ResumeParser(gr.GLiNERRefiner(FakeGLiNER(phrases), titles))
+    return p.parse_text("Ravi Kumar\nravi@example.com\n\nWORK EXPERIENCE\n\n" + body
+                        + "\n\nEDUCATION\nB.Com, Pune University, 2019\n")
+
+
+_PARA = "ABC Industries Pvt Ltd\nJan 2020 - Mar 2022\n- {}\n- Prepared monthly reports."
+
+
+def test_gliner_fills_a_title_that_the_rules_missed():
+    r = _with_models(_PARA.format("My job at ABC Industries Pvt Ltd was plant chemist, testing raw material."),
+                     {"ABC Industries Pvt Ltd": ("company name", 0.97), "plant chemist": ("job title", 0.9)}, FakeTitles())
+    e = r["experience"][0]
+    assert e["title"] == "Plant Chemist" and "_gliner" not in e
+    f = next(x for x in r["metadata"]["evidence"]["fields"] if x["field"] == "experience[0].title")
+    assert f["method"] == "gliner" and f["checks"]["gliner"] == "source" and f["checks"]["jobbert"] == "agree"
+    assert any(x["decision"] == "used for title" for x in r["metadata"]["gliner"]["entries"][0]["entities"])
+
+
+def test_gliner_never_takes_somebody_elses_title():
+    r = _with_models(_PARA.format("Handled payroll at ABC Industries Pvt Ltd and reported to the Finance Manager."),
+                     {"ABC Industries Pvt Ltd": ("company name", 0.97), "Finance Manager": ("job title", 0.95)}, FakeTitles())
+    assert not r["experience"][0].get("title")
+
+
+def test_jobbert_can_reject_a_gliner_title():
+    r = _with_models(_PARA.format("Raw material testing at ABC Industries Pvt Ltd with vendor follow-up daily."),
+                     {"ABC Industries Pvt Ltd": ("company name", 0.97), "vendor follow-up": ("job title", 0.95)},
+                     FakeTitles({"vendor follow-up": 0.6}))
+    assert not r["experience"][0].get("title")
+
+
+def test_gliner_never_replaces_a_good_rule_value():
+    r = _with_models("Data Analyst | ABC Industries Pvt Ltd | Jan 2020 - Mar 2022\n- Worked as Team Lead at Zenith Labs Pvt Ltd.",
+                     {"Team Lead": ("job title", 0.99), "Zenith Labs Pvt Ltd": ("company name", 0.99)}, FakeTitles())
+    e = r["experience"][0]
+    assert (e["title"], e["company"]) == ("Data Analyst", "ABC Industries Pvt Ltd")
+
+
+def test_broken_models_only_give_a_warning():
+    class Broken:
+        def predict(self, texts):
+            raise RuntimeError("out of memory")
+    import gliner_refiner as gr
+    text = "Ravi Kumar\n\nWORK EXPERIENCE\n\nData Analyst | ABC Industries Pvt Ltd | Jan 2020 - Mar 2022\n- Built reports."
+    r = cv.ResumeParser(gr.GLiNERRefiner(Broken(), FakeTitles(broken=True))).parse_text(text)
+    assert r["experience"][0]["title"] == "Data Analyst"
+    assert any("out of memory" in w for w in r["metadata"]["warnings"])
+    assert any("JobBERT" in w for w in r["metadata"]["warnings"])
+
+
+def test_gliner_chunks_keep_their_offsets():
+    import gliner_refiner as gr
+    text = "\n".join(f"line {i} with some words" for i in range(40)) + "\n" + "word " * 70
+    parts = gr._chunks(text, 30)
+    assert all(text[o:o + len(p)] == p and len(p.split()) <= 30 for o, p in parts)
+    assert sum(len(p.split()) for _, p in parts) == len(text.split())
+
+
+# ----------------------------------------------------------------- section_guard.py: only its own content
+def _guarded(**kw):
+    import section_guard
+    res = {"basic_info": {"name": "Ravi Kumar"}, "experience": [], "education": [], "certifications": [], "languages": [],
+           "skills": {"flat": [], "structured": {}, "categorized": {}}, "metadata": {}, **kw}
+    return res, section_guard.check(res)
+
+
+def test_skills_keep_only_skills():
+    good = ["Python", "MS Office", ".Net Framework 4.7", "Quality Control and Assurance", "Windows 95/98/2000",
+            "Excellent problem solving and analytical skills", "Process improvement and control"]
+    bad = ["Managing purchase requisitions and orders", "Create SQL queries for data manipulation", "MBA",
+           "Aimtoz Technologies Private Limited", "Ravi Kumar", "Jan 2020 - Mar 2022", "ravi@example.com",
+           "Date of Birth: 12/05/1995"]
+    res, log = _guarded(skills={"flat": good + bad, "structured": {"General": good + bad}, "categorized": {}},
+                        experience=[{"title": "Analyst", "company": "Aimtoz Technologies Private Limited", "bullets": []}])
+    assert [s for s in res["skills"]["flat"] if s in bad] == []
+    assert all(s in res["skills"]["flat"] for s in good) and "SQL" in res["skills"]["flat"]
+    assert res["skills"]["structured"]["General"] == good
+    assert {c["value"] for c in log["changes"] if c["action"] == "removed"} == set(bad)      # nothing disappears silently
+
+
+def test_education_keeps_only_education():
+    res, log = _guarded(education=[
+        {"degree": "B.Com", "institution": "Pune University"}, {"degree": "Python, Java, SQL", "institution": None},
+        {"degree": "H. S. C.", "institution": "Mumbai"}, {"degree": "CCNA (Cisco Certified Network Associate)"}, {"degree": "04"}],
+        metadata={"relations": {"changes": [{"field": "education[2].degree"}], "review": []}})
+    assert [e["degree"] for e in res["education"]] == ["B.Com", "H. S. C."]
+    assert {"Python", "Java", "SQL"} <= set(res["skills"]["flat"])
+    assert "CCNA" in res["certifications"][0]["name"]
+    assert res["metadata"]["relations"]["changes"][0]["field"] == "education[1].degree"       # renumbered
+
+
+def test_certifications_and_languages_keep_only_their_own():
+    res, _ = _guarded(certifications=[{"name": "AWS Certified Developer"}, {"name": "Conducting software project audits with the team"},
+                                      {"name": "Coursera Python for Everybody Ravi Kumar ravi@example.com"}],
+                      languages=[{"language": "Hindi"}, {"language": "Java"}])
+    assert [c["name"] for c in res["certifications"]] == ["AWS Certified Developer", "Coursera Python for Everybody"]
+    assert [x["language"] for x in res["languages"]] == ["Hindi"] and "Java" in res["skills"]["flat"]

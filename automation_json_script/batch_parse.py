@@ -58,7 +58,7 @@ class LocalParser:
     """Parser + NER loaded once in this process."""
 
     def __init__(self, use_ner: bool, extractor: str, verify: bool = False,
-                 line: bool = False) -> None:
+                 line: bool = False, gliner: bool = False, jobbert: bool = False) -> None:
         import cvparsing
         from cv_insights import analyze
         self.analyze = analyze
@@ -73,6 +73,14 @@ class LocalParser:
                 print(f"NER could not load ({exc}); continuing with rules only")
         else:
             print("NER: off (rules only)")
+        if gliner or jobbert:                    # after NER, as in app.py
+            import gliner_refiner
+            print("Loading GLiNER / JobBERT...")
+            models, problems = gliner_refiner.build(gliner, jobbert)
+            if problems:                         # a comparison without the model would mislead
+                raise SystemExit(f"Could not load: {problems}")
+            refiners.append(models)
+            print(f"GLiNER: {'on' if gliner else 'off'}, JobBERT: {'on' if jobbert else 'off'}")
         if line:
             import line_model
             print("Loading line model (MiniLM + BiLSTM)...")
@@ -143,6 +151,8 @@ def main() -> int:
                     help="run the Qwen verifier last (qwen_verifier.py; local mode only)")
     ap.add_argument("--line", action="store_true",
                     help="run the MiniLM + BiLSTM line model after NER (line_model.py; local mode only)")
+    ap.add_argument("--gliner", action="store_true", help="GLiNER on the Experience section (local mode only)")
+    ap.add_argument("--jobbert", action="store_true", help="JobBERT job-title check (local mode only)")
     ap.add_argument("--testing", action="store_true",
                     help="write to runs/testing and replace the JSON of the same user_id")
     ap.add_argument("--match-llm", nargs="?", const=str(ROOT / "LLM_Eval" / "llm_json"), default=None,
@@ -157,7 +167,8 @@ def main() -> int:
     import docling_extractor
     extractor = args.extractor or docling_extractor.mode()
     ner_tag = ("rules" if args.no_ner else "ner") + ("_line" if args.line else "") \
-        + ("_verify" if args.verify else "")
+        + ("_verify" if args.verify else "") + ("_gliner" if args.gliner else "") \
+        + ("_jobbert" if args.jobbert else "")
     src = Path(args.input)
     if args.output:
         out = Path(args.output)
@@ -168,7 +179,8 @@ def main() -> int:
     print(f"Extractor: {extractor}")
     with open(out / "_run_info.json", "w", encoding="utf-8") as fh:
         json.dump({"parser_version": cvparsing.PARSER_VERSION, "extractor": extractor,
-                   "ner": not args.no_ner, "verify": args.verify, "mode": "api" if args.api else "local",
+                   "ner": not args.no_ner, "verify": args.verify, "gliner": args.gliner,
+                   "jobbert": args.jobbert, "mode": "api" if args.api else "local",
                    "started": time.strftime("%Y-%m-%d %H:%M:%S"),
                    "input": str(src)}, fh, indent=2)
 
@@ -194,7 +206,8 @@ def main() -> int:
             print(f"Warning: same user_id {k} for {', '.join(v)} (last one wins)")
 
     parse = (ApiParser(args.url, not args.no_ner, extractor) if args.api
-             else LocalParser(not args.no_ner, extractor, args.verify, args.line))
+             else LocalParser(not args.no_ner, extractor, args.verify, args.line,
+                              args.gliner, args.jobbert))
     total, ok, skipped, failed = len(files), 0, 0, 0
     rows, errors = [], []
     started = time.time()

@@ -20,7 +20,7 @@ NER value is the fuller/cleaner form, title-company swap) — never on confidenc
 | PDF columns / reading order | `_build_lines`, `_find_gutter`, `_layout_region`, `_apply_grids` |
 | Tables (grid / key-value / headerless / merged / multi-page) | `resume_tables.py`: `classify`, `_grid_records`, `_kv_records`, `merge_continued`, `cell_type`, `*_entry`; synonyms `table_headers.json`; hooks in cvparsing `_structured_table`, `_pdf_tables`, `_place_tables`, `extract_docx.table_lines`, `_table_entries` (in `parse_document`), Docling `docling_to_lines`; debug `metadata.tables`; `CV_TABLES=off` = old reading |
 | DOCX / RTF / ODT / HTML | `extract_docx`, `_rtf_to_text`, `_odt_to_text`, `_html_to_text`, `extract_document` |
-| Heading not detected as section | `classify_heading` (regex, first), then `section_classifier.py` (`section_headings.json` dictionary exact/fuzzy → MiniLM → `context_support` → `classify`), hooks (A)(B)(C) in `split_sections`; debug: `metadata.section_detection` |
+| Heading not detected as section | `classify_heading` (regex, first), then `section_classifier.py` (`section_headings.json` dictionary exact/fuzzy → `head_noun` → MiniLM → `context_support` → `classify`; MiniLM gate `_minilm_heading_ok`), hooks (A)(B)(C) in `split_sections`; debug: `metadata.section_detection` |
 | Jobs merged / split wrongly | `segment_entries`, `_leader_starts`, `_anchor_starts` (§9) |
 | Title vs company wrong | `_split_title_company`, `_title_score`, `_org_score`, `parse_header_cells`, `parse_experience` |
 | Location wrong | `parse_location`, `peel_trailing_location`, `extract_location` (§7) |
@@ -30,6 +30,14 @@ NER value is the fuller/cleaner form, title-company swap) — never on confidenc
 | Skills / languages / certs | `parse_skills`, `build_skills`, `_clean_skill`, `parse_languages` (+ `languages.json`: names, multi-word names, level words → `_load_languages`, `_LANG_PHRASE_RX`, `_only_levels`), `parse_certifications` |
 | Name / headline | `extract_name` (preamble → `Name:` label → email-matched name on page 1), `_unhead_names`, `_name_shape`, `extract_headline` (§11) |
 | Docling order wrong (fields under wrong heading) | `ResumeParser.parse` docling branch: native parse too, `_quality`, `_cross_fill` → `metadata.extraction.scores/filled_from_other`; `CV_CROSSCHECK=off` = Docling only |
+| Title/company/dates linked wrongly after rules+NER; sentence as title; duplicates | `relations.py` (`refine`, `_candidates`, `is_sentence`/`_verb_led`, `_guard_projects`, `_validate`); debug `metadata.relations`; `CV_RELATIONS=off` |
+| Title only inside a sentence ("Currently working as English teacher in ABC School ...") or only in the description | `title_finder.py` (`find`: cue phrase → words → title word / NER / MiniLM `_means_title`; `best`, `shorten`, `_company`), called by `relations._title_from_header` / `_title_from_description`; method `description` in `metadata.evidence`; `CV_DESC_TITLE=off` |
+| Title / company missing or wrong in paragraph-style jobs | `gliner_refiner.py` (GLiNER v2.1: `GLiNERRefiner.refine` predicts per entry, `apply` decides after the rules in `relations.refine`, `_titles` / `_companies` = evidence, `_title_problem` / `_company_problem` = when a rule value may be replaced), `title_validator.py` (JobBERT-v2 + O*NET list, `Judge`); thresholds `model_config.json`; debug `metadata.gliner`, `metadata.jobbert`; `CV_GLINER` / `CV_JOBBERT` = on/off, `batch_parse.py --gliner --jobbert`; versions fixed in `requirements-gliner.txt` |
+| Text of one section inside another (duties / companies / degrees in skills, skills in education, duties in certifications) | `section_guard.py` (`check`, `skill_problem`, `is_duty`), last step before evidence; debug `metadata.section_guard`; `CV_SECTION_GUARD=off` |
+| Word file not shown in the UI | `docx_preview.py` (`to_html`, python-docx → HTML), `app.py` `/preview`, `ui/index.html` `loadWordPreview` / `renderPreview` (sandboxed iframe) |
+| Section heading right but content belongs elsewhere | `cvparsing.recheck_sections` + `section_classifier.content_vote` (MiniLM, `CONTENT_PROTOTYPES`); method `content_minilm` in `metadata.section_detection` |
+| Resume inconsistent with itself (company two ways, several current jobs, claimed years, empty headline) | `document_check.py` (`check`); debug `metadata.document`; `CV_DOCCHECK=off` |
+| Where a value came from (page, bbox, method, confidence) | `evidence.py` (`build`); debug `metadata.evidence`; `CV_EVIDENCE=off` |
 | Result JSON shape, refiner hook | `ResumeParser.parse_document` (end), `ResumeParser._refine` (§12) |
 | CLI flags (`--ner`, `--llm`) | `main` (§13) |
 
@@ -68,8 +76,9 @@ Sections in cvparsing.py are marked `# N. Title` (grep `^# [0-9]`): 1 text helpe
   `compare_ui/compare_app.py` (page :8200, ours vs LLM). **Read `compare_ui/HANDOFF.md` first.**
   `compare_ui/smart_compare.py` (Hungarian + per-field P/R/F1, CLI). `batch_parse.py --testing --match-llm`.
 - SmartResume track (Alibaba, Apache-2.0): `layout_parser.py` (Part I, `CV_EXTRACTOR=layout`,
-  `CV_LAYOUT_MODEL=yolo|docling|none`), `automation_json_script/run_smartresume.py` (runs in the
-  separate `..\SmartResume\srvenv`), `automation_json_script/smartresume_convert.py` (their JSON → ours).
+  `CV_LAYOUT_MODEL=yolo|docling|none`).
+- Unused files (SmartResume scripts, `qwen_server.py`, one-time checks, old runs) were moved on 2026-12-18 to
+  `..\resume-parser_removed_2026-12-18`. Qwen: only `qwen_verifier.py` is left (off).
 
 ## Environment (Windows, PowerShell)
 - Project env is **`venv`** (not `.venv`). Always `venv\Scripts\python.exe ...`.

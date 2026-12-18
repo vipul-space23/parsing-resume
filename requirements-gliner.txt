@@ -1,0 +1,7 @@
+# Optional: GLiNER + JobBERT for the Experience section (run.bat ner). No LLM.
+# gliner 0.2.30 does not allow transformers 5.23 or newer, and transformers 5.22 does not
+# work with torch 2.16 (torch.jit.script was removed), so the versions are fixed.
+gliner==0.2.30
+sentence-transformers==6.3.0
+transformers==5.22.2
+torch==2.15.0

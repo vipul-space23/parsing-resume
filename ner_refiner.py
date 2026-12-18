@@ -575,6 +575,7 @@ class NERRefiner:
             meta["predictions"] = [{k: e[k] for k in ("label", "text", "start", "end", "score")}
                                    for e in ents]
         result["metadata"]["ner"] = meta
+        result["_ner_ents"] = ents           # for relations.py (labels per line); removed in _refine
 
     # -- per field group ----------------------------------------------------------
     def _compare_contacts(self, book: _Book, name: str, contacts: Dict[str, Any],

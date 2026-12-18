@@ -1,0 +1,20 @@
+{
+  "gliner": {
+    "model_dir": "models/gliner_medium-v2.1",
+    "threshold": 0.60,
+    "strong": 0.80,
+    "max_words": 180,
+    "max_chunks_per_job": 6,
+    "batch_size": 4
+  },
+  "jobbert": {
+    "model_dir": "models/JobBERT-v2",
+    "titles_csv": "models/job_titles/job_titles.csv",
+    "extra_titles": "job_titles_extra.txt",
+    "cache_dir": "models/job_titles",
+    "strong": 0.80,
+    "weak": 0.65,
+    "max_words": 10,
+    "batch_size": 64
+  }
+}

@@ -55,6 +55,8 @@ from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import company_rules
+
 logger = logging.getLogger("cvparsing")
 
 PARSER_VERSION = "2.0"
@@ -210,23 +212,25 @@ _SEASON_NUM = {"spring": 3, "printemps": 3, "summer": 6, "ete": 6, "fall": 9, "a
 _MON = "(?:" + "|".join(sorted({re.escape(n) for names in _MONTHS_RAW.values()
                                 for n in names.split()}, key=len, reverse=True)) + ")"
 _Y = r"(?:19[4-9]\d|20\d{2})"
-_MONTH_Y = (rf"(?:(?:\d{{1,2}}(?:st|nd|rd|th|er)?\s+)?{_MON}\.?,?(?:\s*-\s*|\s*)"
+_MONTH_Y = (rf"(?:(?:\d{{1,2}}\s*(?:st|nd|rd|th|er)?[\s\-./,]*)?{_MON}\.?,?(?:\s*-\s*|\s*)"
             rf"(?:\d{{1,2}}(?:st|nd|rd|th)?,\s*)?(?:de\s+|del\s+)?'?{_Y})")
 # two-digit year after a month name: "Jun'19", "Jan '19", "Mar-19", "Oct-'23"
 _MONTH_YY = rf"(?:{_MON}\.?(?:\s*-?\s*'\s*|-)\d{{2}}(?![\d/.]))"
-_NUM_FULL = rf"(?:\d{{1,2}}[/.]\d{{1,2}}[/.]{_Y})"
-_NUM_MY = rf"(?:(?:0?[1-9]|1[0-2])[/.]{_Y})"
+_NUM_FULL = rf"(?:\d{{1,2}}[/.\-]\d{{1,2}}[/.\-]{_Y})"
+_NUM_MY = rf"(?:(?:0?[1-9]|1[0-2])[/.\-]{_Y})"
 _NUM_YM = rf"(?:{_Y}[/.](?:0[1-9]|1[0-2])(?!\d))"
 _SEASON = rf"(?:(?:spring|summer|fall|autumn|winter|printemps|été|ete|automne|hiver)\s+{_Y})"
 _SINGLE = rf"(?:{_MONTH_Y}|{_MONTH_YY}|{_NUM_FULL}|{_NUM_MY}|{_NUM_YM}|{_SEASON}|{_Y})"
-_PRESENT = (r"(?:present|currently|current|now|ongoing|today|date|actuellement|actuel|"
+_PRESENT = (r"(?:(?:till|to)\s+(?:date|now|present|today)|still(?:\s+(?:continu\w*|working))?|"
+            r"continu(?:e|ing)|onwards?|currently\s+working|present|currently|current|now|ongoing|today|date|actuellement|actuel|"
             r"aujourd'?\s?hui|ce\s+jour|en\s+cours|pr[ée]sent|maintenant|heute|jetzt|"
             r"actualidad|actualmente|presente|actual|atual|oggi|attuale|in\s+corso)")
-_SEP = (r"(?:\s*(?:-{1,2}|\u2192|>|/)\s*|\s+(?:to|till|until|through|thru|à|a|au|bis|hasta|"
+_SEP = (r"(?:\s*(?:-{1,2}|\u2192|>|/)\s*|(?:\s+|(?<=\d))(?:to|till|until|through|thru|à|a|au|bis|hasta|"
         r"al|até|ate|fino\s+a|jusqu'(?:à|a|en))\s+)")
 _G0 = r"(?<![\w.$€£#])"
 _G1 = r"(?!\w)(?!\.\d)"
-_RANGE_RX = re.compile(rf"{_G0}(?P<a>{_SINGLE})(?:{_SEP})(?P<b>{_SINGLE}|{_PRESENT}){_G1}", re.I)
+_RANGE_RX = re.compile(rf"{_G0}(?P<a>{_SINGLE})(?:{_SEP})(?P<b>{_SINGLE}|{_PRESENT}){_G1}"
+                       r"(?:\s+till\b(?!\s*\w))?", re.I)          # "... to 25 March 2022 till."
 # "2022-12 to 2023-09": year-month with a hyphen only as a range ("2011-12" alone is a
 # school year, handled by _SHORT_RX)
 _YM_H = r"(?:19[4-9]\d|20\d{2})-(?:0[1-9]|1[0-2])"
@@ -234,7 +238,7 @@ _YM_RANGE_RX = re.compile(rf"{_G0}(?P<a>{_YM_H})(?:{_SEP})(?P<b>{_YM_H}|{_PRESEN
 _MM_RX = re.compile(rf"{_G0}(?P<m1>{_MON})\.?(?:{_SEP})(?P<m2>{_MON})\.?,?\s*(?P<y>{_Y}){_G1}", re.I)
 _SHORT_RX = re.compile(rf"{_G0}(?P<y1>{_Y})\s*[-/]\s*(?P<y2>\d{{2}})(?![\d/.-]){_G1}")
 _SINCE_RX = re.compile(rf"(?<!\w)(?:since|from|depuis|desde|seit|dal|à\s+partir\s+de|starting)\s+"
-                       rf"(?P<s>{_SINGLE}){_G1}", re.I)
+                       rf"(?P<s>{_SINGLE}){_G1}(?:\s+(?:onwards?|(?:till|to)\s+(?:date|now|present))\b)?", re.I)
 _SINGLE_RX = re.compile(rf"{_G0}(?P<s>{_SINGLE}){_G1}", re.I)
 _DURATION_RX = re.compile(r"\(?\s*\d+\s*(?:\+\s*)?(?:years?|yrs?|months?|mos?|ans?|mois)"
                           r"(?:\s*,?\s*\d+\s*(?:months?|mos?|mois))?\s*\)?", re.I)
@@ -284,11 +288,11 @@ def _parse_single(s: str) -> Optional[Tuple[int, int]]:
             return (year, _MONTH_NUM[m.group(1)])
         return None
     year = int(years[-1])
-    m = re.search(r"(\d{1,2})[/.](\d{1,2})[/.](?:19|20)\d{2}", f)
+    m = re.search(r"(\d{1,2})[/.\-](\d{1,2})[/.\-](?:19|20)\d{2}", f)
     if m:
         a, b = int(m.group(1)), int(m.group(2))
         return (year, b if b <= 12 else (a if a <= 12 else 0))
-    m = re.fullmatch(r"\s*(\d{1,2})[/.](?:19|20)\d{2}\s*", f)
+    m = re.fullmatch(r"\s*(\d{1,2})[/.\-](?:19|20)\d{2}\s*", f)
     if m:
         return (year, int(m.group(1)))
     m = re.fullmatch(r"\s*(?:19|20)\d{2}[/.-](\d{2})\s*", f)
@@ -671,8 +675,32 @@ def _norm_heading(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+_HEAD_YEARS_RX = re.compile(r"(?i)\(?\s*[:\-]*\s*\+?\s*\d+(?:\.\d+)?\s*\+?\s*(?:years?|yrs?|months?)\b"
+                            r"(?:\s*(?:and|,)?\s*\d+\s*(?:months?|mos?))?\s*\)?")
+_EXP_HEAD_RX = re.compile(
+    r"(?:(?:total|overall|work(?:ing)?|job|prof+es+ional|organi[sz]ational|industr(?:y|ial)|corporate|"
+    r"employment|career|relevant|past|previous|current|on|and)\s*)*exp[ei]r[ie]+[ae]?nces?"
+    r"(?:\s*(?:details?|summary|profile|history|highlights|in\s+brief|and\s+(?:certifications?|internships?|training)))?")
+
+
+def _experience_heading(text: str) -> bool:
+    """Headings the main pattern misses: "TOTAL EXPERIENCE (+7 YEARS): -", "WORKINGEXPERIENCE",
+    "PROFFESSIONAL EXPERIENCE", "Organizational Experience", "Work Experience 1 :"."""
+    s = (text or "").strip()
+    if len(s) > 60 or len(s.split()) > 8:
+        return False
+    bare = _HEAD_YEARS_RX.sub(" ", s)
+    # "Total experience: 14 years" inside a profile is a fact, not a heading
+    if bare != s and not (is_caps(s) or re.match(r"(?i)\s*(?:work\s+|professional\s+)?experience\b", s)):
+        return False
+    t = re.sub(r"[\s\d:;.\-_|*#=~>]+$", "", _norm_heading(bare))
+    return bool(t) and bool(_EXP_HEAD_RX.fullmatch(t))
+
+
 def classify_heading(text: str) -> Optional[str]:
     """Canonical section for a header-shaped piece of text, or None."""
+    if _experience_heading(text):
+        return "experience"
     t = _norm_heading(text)
     if not t or len(t) > 48 or len(t.split()) > 6 or re.search(r"\d", t):
         return None
@@ -716,12 +744,24 @@ DEGREE_ABBR_RX = re.compile(
     r"M\.?Eng\.?|B\.?Eng\.?|M\.?Tech\.?|B\.?Tech\.?|M\.?Phil\.?|M\.?Ed\.?|B\.?Ed\.?|Ed\.?D\.?|"
     r"LL\.?[BM]\.?|M\.?F\.?A\.?|B\.?F\.?A\.?|M\.?P\.?H\.?|M\.?P\.?A\.?|B\.?C\.?A\.?|M\.?C\.?A\.?|"
     r"B\.?Com\.?|M\.?Com\.?|B\.?Arch\.?|D\.?B\.?A\.?|BTS|DUT|DEUG|DEUST|DESS|HND|GED|"
-    r"A\.A\.S\.?|B\.S\.?|B\.A\.?|M\.S\.?|M\.A\.?|B\.E\.?|M\.E\.?|A\.A\.?|A\.S\.?|J\.D\.?|M\.D\.?"
+    r"A\.A\.S\.?|B\.S\.?|B\.A\.?|M\.S\.?|M\.A\.?|B\.E\.?|M\.E\.?|A\.A\.?|A\.S\.?|J\.D\.?|M\.D\.?|"
+    # Indian degrees / diplomas
+    r"PGDBM|PGDCA|PGDM|P\.G\.D\.?M\.?|MMS|BMS|BBM|BBI|BAF|BMM|BHM|MBBS|BDS|BAMS|BHMS|ITI|"
+    r"B\.?\s?Pharm\.?|M\.?\s?Pharm\.?|D\.?\s?Pharm\.?|SSLC|PUC"
     r")(?![A-Za-z])")
+# lower / mixed case with a dot or hyphen ("B.com", "b-Tech", "m.sc") and Indian school
+# levels ("12 th Science", "10th", "Matriculation", "Higher Secondary")
+DEGREE_INDIAN_RX = re.compile(
+    r"(?i)(?<![A-Za-z])(?:[bm][.\-]\s?(?:com|tech|sc|e|pharm|ed|arch|cs)\.?"
+    r"|(?:10|12)\s*(?:th|std\.?)|(?:post[\s\-]*)?matriculation|higher\s+secondary"
+    r"|senior\s+secondary|10\s?\+\s?2|H\.?S\.?C\.?|S\.?S\.?C\.?|matric(?:ulate)?"
+    r"|(?:metric|intermediate)(?=\s+(?:from|in|passed|exam))|(?:X|XII)(?:th|\s+std)\b)(?![A-Za-z])")
 DEGREE_BARE_RX = re.compile(r"^(?:BS|BA|MS|MA|BE|ME|AS|AA)(?=\s+(?:in\b|of\b|[A-Z])|\s*,|\s*$)")
 _LEVELS = [                       # whole words first; abbreviations are looked up exactly
     ("doctorate", r"\b(?:doctor\w*|ph\.?\s?d)\b"),
-    ("high_school", r"\b(?:high school|secondary|baccalaureat|a[- ]levels?|gcse|abitur)\b"),
+    ("high_school", r"\b(?:high school|secondary|baccalaureat|a[- ]levels?|gcse|abitur|"
+                    r"(?:10|12)\s*(?:th|std)|10\s?\+\s?2|matric\w*|metric|intermediate|sslc|puc|xii?th|"
+                    r"h\.?s\.?c|s\.?s\.?c)\b"),
     ("master", r"\b(?:masters?|mastere|maitrise|maestria|magistrale|post[- ]?graduate|"
                r"ingenieur|engineer\w*)\b"),
     ("bachelor", r"\b(?:bachelors?|licence|licenciatura|grado|laurea|triennale)\b"),
@@ -730,15 +770,21 @@ _LEVELS = [                       # whole words first; abbreviations are looked 
 ]
 _LEVEL_ABBR = {
     "doctorate": _words("phd dphil edd dba jd md"),
-    "master": _words("mba msc ms ma meng mtech mphil med llm mfa mph mpa mca mcom me dess"),
-    "bachelor": _words("bba bsc bs ba beng btech bed llb bfa bca bcom barch be"),
+    "master": _words("mba msc ms ma meng mtech mphil med llm mfa mph mpa mca mcom me dess "
+                     "pgdm pgdbm mms mpharm"),
+    "bachelor": _words("bba bsc bs ba beng btech bed llb bfa bca bcom barch be "
+                       "bms bbm bbi baf bmm bhm mbbs bds bams bhms bpharm bcs"),
+    "diploma": _words("pgdca iti dpharm"),
     "associate": _words("aa as aas bts dut deug deust hnd"),
     "high_school": _words("ged ssc hsc"),
 }
 INSTITUTION_RX = re.compile(
     r"(?i)(?<![A-Za-z])(?:universit(?:y|é|e|ät|at|à|a)|universidad|universidade|college|coll[eè]ge|"
     r"institut[eo]?s?|school|[ée]cole|academy|acad[ée]mie|polytechni(?:c|que)|politecnico|"
-    r"facult[yé]|faculdade|facultad|lyc[ée]e|hochschule|conservatoire|seminary)(?![A-Za-z])")
+    r"facult[yé]|faculdade|facultad|lyc[ée]e|hochschule|conservatoire|seminary|"
+    r"(?-i:Board|BOARD)|cbse|icse|instiute|institue|insitute|intitute|"
+    r"chartered\s+accountants|company\s+secretaries|cost\s+accountants|icai|icsi|icwai|"
+    r"vidyap(?:i|ee)th|(?:maha)?vidyalaya?|vidya\s+mandir|vidyalay|shala|vidyamandir)(?![A-Za-z])")
 INSTITUTION_ACR_RX = re.compile(
     r"\b(?:MIT|IIT|NIT|UCLA|USC|NYU|CMU|ETH|EPFL|KAIST|ISET|INSAT|ENIT|ENSI|ESPRIT|ENSIT|IHEC|"
     r"ENSTA|INSA|HEC|ESSEC|LSE|UCL|KTH|Caltech|Georgia\s+Tech|Virginia\s+Tech|SUP'?COM)\b")
@@ -758,7 +804,7 @@ commerce droit telecommunications analytics linguistics journalism
 def find_degree(text: str) -> Optional[Tuple[int, int, str]]:
     """(start, end, level) of the first degree phrase in ``text``."""
     best = None
-    for rx in (DEGREE_LONG_RX, DEGREE_ABBR_RX, DEGREE_BARE_RX):
+    for rx in (DEGREE_LONG_RX, DEGREE_ABBR_RX, DEGREE_BARE_RX, DEGREE_INDIAN_RX):
         m = rx.search(text)
         if m and (best is None or m.start() < best.start()):
             best = m
@@ -2056,6 +2102,60 @@ def _not_a_name_line(t: str) -> bool:
                 or parse_location(t, allow_single=True))
 
 
+def _minilm_heading_ok(l: Line, styled: bool, emails: List[str]) -> bool:
+    """May MiniLM judge this heading-shaped line (hook A)? Strong emphasis, 1-5 words, and
+    not an entry line or the person's name."""
+    t = l.flat
+    if not 1 <= l.nwords <= 5 or not _not_a_name_line(t):
+        return False
+    if _name_shape(t) and _email_matches(t, emails):
+        return False                       # the person's own name (other names score low)
+    return bool(l.heading or l.label or t.rstrip().endswith(":") or is_caps(t)
+                or (styled and (l.lead_bold or l.bold)))
+
+
+_RECHECK_FROM = {"summary", "other", "skills", "interests", "activities", "awards", "contact"}
+_RECHECK_TO = {"experience", "education", "projects", "skills", "certifications", "languages"}
+
+
+def recheck_sections(sections: List["Section"], detection: List[Dict[str, Any]]) -> None:
+    """Whole-document check of every section by its CONTENT: MiniLM (what the lines mean) and
+    the rules (dates, degrees, skill words...) must both say the lines belong to another
+    section. The section is moved only when the resume has no section of that kind yet (the
+    content would otherwise be lost); else it is only flagged. Logged in section_detection."""
+    sc = _section_classifier()
+    if sc is None:
+        return
+    present = {s.kind for s in sections}
+    for s in sections:
+        if s.kind not in _RECHECK_FROM or len(s.lines) < 2 or s.inline:
+            continue
+        mv = sc.content_vote([l.flat for l in s.lines])
+        if not mv:
+            continue
+        rx = sc.context_support(s.lines[:sc.LOOKAHEAD * 2])
+        mine = max(mv.get(s.kind, 0.0), rx.get(s.kind, 0.0))
+        cands = [(k, min(mv.get(k, 0.0), rx.get(k, 0.0))) for k in _RECHECK_TO if k != s.kind]
+        rival, both = max(cands, key=lambda x: x[1])
+        if both < 0.5 or mine >= 0.25 or mv.get(rival, 0.0) < 0.5:
+            continue
+        rec = {"heading": s.title, "normalized": _norm_heading(s.title), "section": rival,
+               "method": "content_minilm", "matched": None, "confidence": round(both, 2),
+               "context_support": rx.get(rival), "content_vote": mv, "review": False}
+        if rival in present:
+            rec.update(decision="flagged", section=s.kind, review=True,
+                       reason=f"heading says {s.kind}, but MiniLM ({mv.get(rival, 0):.2f} of the lines) "
+                              f"and the rules ({rx.get(rival, 0):.2f}) read the content as {rival}; "
+                              f"a {rival} section exists already, so it is not moved: check it")
+        else:
+            rec.update(decision="moved_by_content",
+                       reason=f"heading says {s.kind}, but MiniLM ({mv.get(rival, 0):.2f} of the lines) "
+                              f"and the rules ({rx.get(rival, 0):.2f}) both read the content as {rival}")
+            s.kind = rival
+            present.add(rival)
+        detection.append(rec)
+
+
 def _section_classifier():
     """section_classifier.py (dictionary + MiniLM + context); None if it is missing."""
     try:
@@ -2113,12 +2213,14 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
     sections: List[Section] = []
     any_standalone = False
     plans = []
+    emails = list(dict.fromkeys(e for l in doc.lines[:80] for e in EMAIL_RX.findall(l.text)))
     for col in sorted(by_col):
         lines = by_col[col]
         cands: Dict[int, Tuple[str, str, int]] = {}       # idx -> (kind, title, lines used)
         how: Dict[int, Dict[str, Any]] = {}                # idx -> section_classifier record
         for i, l in enumerate(lines):
-            if l.marker in ("glyph", "num") or (len(l.cells) != 1 and not l.label):
+            if l.marker in ("glyph", "num") or (len(l.cells) != 1 and not l.label
+                                                and not (len(l.cells) == 2 and _HEAD_YEARS_RX.fullmatch(l.cells[1].strip()))):
                 continue
             kind = classify_heading(l.flat)
             if kind:
@@ -2128,15 +2230,19 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
                   and round(l.size, 1) == round(lines[i + 1].size, 1)
                   and l.lead_bold == lines[i + 1].lead_bold
                   and is_caps(l.flat) == is_caps(lines[i + 1].flat)
-                  and not classify_heading(lines[i + 1].flat)):
+                  and (not classify_heading(lines[i + 1].flat)
+                       or re.search(r"(?i)(?:\band|&)$", l.flat.strip()))):
                 merged = l.flat + " " + lines[i + 1].flat      # header wrapped on two lines
                 kind = classify_heading(merged)
                 if kind:
                     cands[i] = (kind, merged, 2)
             # (A) a heading the regex does not know: the heading dictionary (exact / typo),
-            # no MiniLM here - capitalised company names look like headings to it
+            # then MiniLM - but only on clearly emphasised lines that are not a company,
+            # title, school, degree, place or the person's name (those look like headings
+            # to MiniLM); its answer counts only when strong or confirmed by the content
             if sc and i not in cands and _heading_shaped(l, doc.styled):
-                rec = sc.classify(l.flat, sc.context_lines(lines, i), use_semantic=False)
+                rec = sc.classify(l.flat, sc.context_lines(lines, i),
+                                  use_semantic=_minilm_heading_ok(l, doc.styled, emails))
                 if rec["method"]:
                     how[i] = rec
                     if rec["section"]:
@@ -2152,7 +2258,11 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
                         if rec["section"]:
                             cands[i] = (rec["section"], l.flat, 1)
         # the dominant header look of this column decides which look-alikes are real
-        strengths = Counter(round(_strength(lines[i]), 1) for i in cands)
+        # (headings only MiniLM recognised do not vote: they must not push out the
+        # headings the regex / dictionary are sure of)
+        sure = [i for i in cands if how.get(i, {}).get("method") not in ("minilm", "head_noun")] \
+            or list(cands)
+        strengths = Counter(round(_strength(lines[i]), 1) for i in sure)
         dominant = None
         if strengths:
             top = max(strengths.values())
@@ -2214,16 +2324,25 @@ def split_sections(doc: Document) -> Tuple[List[Line], List[Section]]:
                         continue
                 unknown.append(i)
             if len(unknown) <= max(3, len(cands)):
+                emails = list(dict.fromkeys(e for l in lines for e in EMAIL_RX.findall(l.text)))
                 for i in unknown:
                     kind = "other"
                     # (B) styled exactly like the known headings: dictionary -> MiniLM ->
                     # context decide the section; uncertain stays "other" (text kept)
                     if sc:
-                        rec = sc.classify(lines[i].flat, sc.context_lines(lines, i),
-                                          use_semantic=_not_a_name_line(lines[i].flat))
+                        t = lines[i].flat
+                        entry_like = not _not_a_name_line(t)
+                        rec = sc.classify(t, sc.context_lines(lines, i), use_semantic=not entry_like)
                         how[i] = rec
                         if rec["section"]:
                             kind = rec["section"]
+                        elif entry_like or (_name_shape(t) and _email_matches(t, emails)):
+                            # a degree / company / title / place line, or the person's own
+                            # name, styled like a heading: it belongs to the current section
+                            rec.update(decision="not_heading",
+                                       reason=rec["reason"] + "; an entry line or the person's "
+                                                              "name, kept in the current section")
+                            continue
                         else:
                             rec["decision"] = "kept_as_other"
                     headers[i] = (kind, lines[i].flat, 1, None)
@@ -2427,10 +2546,28 @@ def _anchor_starts(lines: List[Line], kind: str) -> Optional[List[int]]:
                and not lines[s - 1].dates):
             s -= 1
             k += 1
+        s = _outdented_header(lines, s, prev)
         if not starts or s > starts[-1]:
             starts.append(s)
         prev = a
     return starts
+
+
+def _outdented_header(lines: List[Line], a: int, prev: int) -> int:
+    """First line of a long header ("Adaptify Pty. Ltd, 582 Swan St, ..." above its dates) that
+    follows a bullet list: it stands clearly left of the bullets, a wrapped bullet does not."""
+    for j in range(a - 1, max(prev, a - 4), -1):
+        l = lines[j]
+        if l.marker or l.dates or not l.x0:
+            return a
+        above = lines[j - 1] if j else None
+        if above is not None and above.marker and above.page == l.page and above.x0 - l.x0 > 15:
+            return j
+        if above is not None and above.page != l.page and company_rules.split_company(l.flat)[1]:
+            return j
+        if above is not None and not above.marker and above.x0 - l.x0 > 15:
+            return j
+    return a
 
 
 def _structural_starts(lines: List[Line], kind: str) -> List[int]:
@@ -2465,7 +2602,7 @@ def segment_entries(lines: List[Line], kind: str, styled: bool) -> List[Entry]:
     if not lines:
         return []
     starts = (_leader_starts(lines, kind) if styled else None) \
-        or (_edu_starts(lines) if kind == "education" else None) \
+        or ((_edu_bullet_starts(lines) or _edu_starts(lines)) if kind == "education" else None) \
         or _anchor_starts(lines, kind) or _structural_starts(lines, kind)
     starts = sorted(set(starts))
     if starts[0] != 0:
@@ -2579,6 +2716,27 @@ _PLACEHOLDER_HEAD_RX = re.compile(
 _RANGE_WORD_RX = re.compile(r"(?i)^(?:to|till|until|-+|à|au|bis)$")
 
 
+_DATE_PIECE_RX = re.compile(rf"(?i)(?:{_MON}\.?|{_MON}\.?\s*'?\d{{2,4}}|'?\d{{4}})?\s*"
+                            rf"(?:-|–|to|till|until)?\s*(?:{_PRESENT})?\s*")
+_LONE_BULLET_RX = re.compile(r"[oO\-*\u2022\u25e6\u25aa\u25cf\u27a2\u27a4\u2023\u00b7]")
+
+
+def _wrapped_column_range(a: Line, b: Line) -> Optional[List[Line]]:
+    """"May 2021 -<TAB>Associate" / "November 2021<TAB>SS&C Globeop" is one job: the range is
+    completed on the first line, the second keeps the rest."""
+    ca, cb = a.text.split(TAB), b.text.split(TAB)
+    if len(ca) < 2 or len(cb) < 2 or a.page != b.page or a.col != b.col or abs(a.x0 - b.x0) > 4:
+        return None
+    left, right = ca[0].strip(), cb[0].strip()
+    if not re.search(r"(?i)(?:-|\bto)$", left) or not is_date_only(re.sub(r"(?i)(?:-|\bto)$", "", left)):
+        return None
+    joined = f"{left} {right}"
+    ds = find_dates(joined)
+    if not (ds and ds[0].is_range and is_date_only(joined)):
+        return None
+    return [a.with_text(TAB.join([joined] + ca[1:])), b.with_text(TAB.join(cb[1:]))]
+
+
 def normalise_lines(lines: List[Line]) -> List[Line]:
     """Repair two extraction artefacts before any parsing:
 
@@ -2588,8 +2746,52 @@ def normalise_lines(lines: List[Line]) -> List[Line]:
     """
     out: List[Line] = []
     i = 0
+    lines = [l.with_text(re.sub(r"\s+[\u2022\u25cf\u25aa]\s*$", "", l.text))
+             if re.search(r"\w.*\s[\u2022\u25cf\u25aa]\s*$", l.text) else l for l in lines]
     while i < len(lines):
         l = lines[i]
+        # bullet symbols on their own lines ("o" / "-" of Word lists, split off by the
+        # extractor, sometimes several in a row before their texts): each one is the
+        # bullet of one of the following text lines, never text (a project named "o")
+        if _LONE_BULLET_RX.fullmatch(l.text.strip()):
+            k = i
+            while k < len(lines) and _LONE_BULLET_RX.fullmatch(lines[k].text.strip()):
+                k += 1
+            for j in range(k, min(len(lines), k + (k - i))):
+                if lines[j].page == l.page:
+                    lines[j] = lines[j].with_text(lines[j].text, marker=lines[j].marker or "glyph")
+            i = k
+            continue
+        # "o<TAB>text" / "o text": the first cell is the bullet symbol
+        cells = l.text.split(TAB)
+        if len(cells) > 1 and _LONE_BULLET_RX.fullmatch(cells[0].strip()) and cells[1].strip():
+            l = l.with_text(TAB.join(cells[1:]), marker=l.marker or "glyph")
+        elif l.marker == "glyph" and re.match(r"^\s*[oO]\s+(?=\S)", l.text):
+            l = l.with_text(re.sub(r"^\s*[oO]\s+", "", l.text, count=1))
+        pair = _wrapped_column_range(l, lines[i + 1]) if i + 1 < len(lines) else None
+        if pair:
+            out += pair
+            i += 2
+            continue
+        # a date range wrapped in a narrow column: "November" / "2022 -" / "May 2023"
+        if _DATE_PIECE_RX.fullmatch(l.flat):
+            joined, k = l.flat, i + 1
+            while k < len(lines) and k - i < 4:
+                nx = lines[k]
+                if (nx.page != l.page or nx.col != l.col or abs(nx.x0 - l.x0) > 4
+                        or not _DATE_PIECE_RX.fullmatch(nx.flat)
+                        or (nx.top and lines[k - 1].top and nx.top - lines[k - 1].top > 25)):
+                    break
+                joined, k = joined + " " + nx.flat, k + 1
+                ds = find_dates(joined)
+                if ds and ds[0].is_range and is_date_only(joined):
+                    break
+            ds = find_dates(joined)
+            if k > i + 1 and ds and ds[0].is_range and is_date_only(joined) \
+                    and not (find_dates(l.flat) and find_dates(l.flat)[0].is_range):
+                out.append(l.with_text(joined))
+                i = k
+                continue
         if (i + 2 < len(lines) and is_date_only(l.flat) and _RANGE_WORD_RX.match(lines[i + 1].flat)
                 and (is_date_only(lines[i + 2].flat)
                      or re.fullmatch(_PRESENT, lines[i + 2].flat, re.I))):
@@ -2616,6 +2818,10 @@ _ENTRY_LABEL_RX = re.compile(rf"{_ENTRY_LABEL_WORD}(?:\s+(?:and\s+)?{_ENTRY_LABE
 _TOTAL_EXP_RX = re.compile(r"(?i)^\s*total\s+(?:work\s+|professional\s+)?experience\b")
 
 
+# what is left of "... from 07/01/2018 to 30/4/2020." once the dates are taken out
+_DATE_INTRO_RX = re.compile(r"""(?i)(?:(?<=[\s("',])|^)(?:from|since|during|till|until|to|w\.?e\.?f\.?)\s*(?=["'().,\s]*$)""")
+
+
 def parse_header_cells(header: List[Line], kind: str) -> Dict[str, Any]:
     """Pull dates, place, work mode and tech lists out of an entry header.
 
@@ -2638,6 +2844,7 @@ def parse_header_cells(header: List[Line], kind: str) -> Dict[str, Any]:
                     for d in sorted(ds, key=lambda d: d.pos[0], reverse=True):
                         s = s[:d.pos[0]] + " " + s[d.pos[1]:]
                     s = _DURATION_RX.sub(" ", s)
+                    s = _DATE_INTRO_RX.sub(" ", s)
                 s = strip_seps(s)
                 if not s:
                     continue
@@ -2849,7 +3056,7 @@ def _split_as_title(title: str, company: Optional[str], location: Optional[str]
 
 
 def parse_experience(sec_lines: List[Line], styled: bool, section_title: str = "") -> List[Dict[str, Any]]:
-    kv = _parse_kv_experience(sec_lines)
+    kv = _parse_kv_experience(sec_lines) or company_rules.sentence_jobs(sec_lines)
     if kv:
         if section_title:
             for e in kv:
@@ -2899,6 +3106,7 @@ def parse_experience(sec_lines: List[Line], styled: bool, section_title: str = "
         }
         if section_title:
             entry["section"] = section_title
+        company_rules.clean_job(entry)
         out.append(entry)
     return out
 
@@ -2956,6 +3164,52 @@ def _edu_starts(lines: List[Line]) -> Optional[List[int]]:
         if _edu_is_start(l) and not is_date_only(l.flat):
             starts.append(i - 1 if i and is_date_only(lines[i - 1].flat) and not lines[i - 1].marker else i)
     return starts
+
+
+_EDU_SENTENCE_RX = re.compile(r"(?i)^(?P<deg>.+?)\s+from\s+(?P<inst>.+)$")
+_EDU_YEAR_WORDS_RX = re.compile(r"(?i)\s*(?:(?:passed|completed)\s+)?(?:in|since|during)?\s*(?:the\s+)?(?:year(?:\s+of\s+passing)?)?"
+                                r"\s*[:\-]?\s*$")
+
+
+def _edu_opens(l: Line) -> bool:
+    d = find_degree(l.flat)
+    return bool(d and d[0] <= 2)
+
+
+def _edu_bullet_starts(lines: List[Line]) -> Optional[List[int]]:
+    """A list with one degree per bullet ("M.Tech ..." / "Higher Secondary, ..."): each is an entry."""
+    starts = [i for i, l in enumerate(lines) if l.marker and _edu_opens(l)]
+    return starts if len(starts) >= 2 and starts[0] == 0 else None
+
+
+def _edu_sentence(e: "Entry") -> Optional[Dict[str, Any]]:
+    """"B.Tech in Mechanical Engineering from Biju Patnaik University, Odisha in the year 2015"."""
+    text = ""
+    for l in e.header + e.body:
+        text = join_wrapped(text, l.flat) if text else l.flat
+    ds = find_dates(text)
+    if len(ds) > 1 or len(text.split()) > 35:
+        return None
+    body = text
+    if ds:
+        a, b = ds[0].pos
+        if len(text[b:].strip(" .)")) > 25:
+            return None
+        body = _EDU_YEAR_WORDS_RX.sub("", text[:a].rstrip(" ("))
+    m = _EDU_SENTENCE_RX.match(body.strip(" .,"))
+    d = find_degree(m.group("deg")) if m else None
+    if not d or d[0] > 2 or not has_institution(m.group("inst")) or find_degree(m.group("inst")):
+        return None
+    degree, field_ = _degree_and_field(m.group("deg"), d)
+    if field_ is None:
+        p = re.search(r"\(\s*([^()]{2,40}?)\s*\)", m.group("deg")[d[1]:])
+        field_ = p.group(1) if p else None
+    inst, _, place = m.group("inst").partition(",")
+    if not has_institution(inst):
+        inst, place = m.group("inst"), ""
+    return {"institution": smart_case(re.sub(r"^\(\s*[A-Z]{2,8}\s*\)\s*", "", inst).strip(" .,")), "degree": degree,
+            "degree_level": d[2], "field_of_study": field_, "location": place.strip(" .,") or None,
+            **_date_out(ds[0] if ds else None), "gpa": None, "details": []}
 
 
 def _split_glued_institution(seg: str, need_field: bool) -> Tuple[Optional[str], Optional[str], str]:
@@ -3231,6 +3485,11 @@ def _parse_education_entries(sec_lines: List[Line], styled: bool) -> List[Dict[s
     out = []
     flat_mode = not styled or _leader_starts(sec_lines, "education") is None
     for e in segment_entries(sec_lines, "education", styled):
+        sentence = _edu_sentence(e)
+        if sentence:
+            sentence["_raw"] = _entry_raw(e)
+            out.append(sentence)
+            continue
         lead = next((l.flat for l in e.header if not is_date_only(l.flat)), "")
         if flat_mode and e.header and (_EDU_LABEL_RX.match(lead) or (
                 find_degree(lead) and has_institution(lead) and len(e.header[0].cells) == 1
@@ -3806,15 +4065,17 @@ def implicit_summary(preamble: List[Line], used: set) -> Optional[str]:
 _ENTRY_KINDS = {"experience", "volunteer", "activities"}
 
 
-def line_records(lines: List[Line], body_size: float, styled: bool) -> Dict[str, Any]:
+def line_records(lines: List[Line], body_size: float, styled: bool,
+                 kinds: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
     """The document's lines with their layout, as plain data (no torch): what the line
     model (line_model.py) reads. ``text`` is built exactly like ``result["_text"]``."""
     return {"body_size": body_size, "styled": bool(styled), "lines": [
         {"text": " | ".join(re.sub(r"\s+", " ", c).strip() for c in l.cells),
          "page": l.page, "col": l.col, "x0": round(l.x0, 1), "x1": round(l.x1, 1),
+         "top": round(l.top, 1), "bottom": round(l.bottom, 1), "table": bool(l.table),
          "size": round(l.size, 1), "bold": l.bold, "italic": l.italic, "heading": l.heading,
          "marker": l.marker, "blank": l.blank_before, "pitch": round(l.pitch, 1),
-         "ncells": len(l.cells)}
+         "ncells": len(l.cells), "section": (kinds or {}).get(id(l))}
         for l in lines]}
 
 
@@ -4133,6 +4394,7 @@ class ResumeParser:
         preamble = [l for l in preamble if not l.table]
         sections = route_labelled_lines(sections)
         infer_other_roles(sections)
+        recheck_sections(sections, doc.meta.setdefault("section_detection", []))
         final_kind = {_norm_heading(s.title): s.kind for s in sections}
         if self.trace:
             self._trace_runs.append({
@@ -4220,6 +4482,10 @@ class ResumeParser:
 
         summary = " ".join(p for p in summary_parts if p) or implicit_summary(preamble, used)
         experience = entries["experience"]
+        if not experience:
+            for zone_lines in [preamble] + [s.lines for s in sections
+                                            if s.kind in ("summary", "other", "contact", "certifications")]:
+                experience += company_rules.sentence_jobs(zone_lines, strict=False) or []
         title_source = "header"
         if not headline and experience and experience[0].get("title"):
             headline, title_source = experience[0]["title"], "latest_experience"
@@ -4274,7 +4540,9 @@ class ResumeParser:
             "_text": "\n".join(" | ".join(re.sub(r"\s+", " ", c).strip() for c in l.cells)
                                for l in doc.lines),
             # the same lines with their layout, for the line model (line_model.py)
-            "_lines": line_records(doc.lines, body_size, doc.styled),
+            "_lines": line_records(doc.lines, body_size, doc.styled,
+                                   {**{id(l): "header" for l in preamble},
+                                    **{id(l): s.kind for s in sections for l in s.lines}}),
         }
         return self._refine(result) if refine else result
 
@@ -4296,11 +4564,47 @@ class ResumeParser:
                 kind = getattr(refiner, "kind", "llm")          # "llm" | "ner"
                 logger.warning("%s refinement failed: %s", kind.upper(), exc)
                 result["metadata"]["warnings"].append(f"{kind} refinement failed: {exc}")
+        try:                                     # which title / company / dates belong together
+            import relations
+            if relations.enabled():
+                result["metadata"]["relations"] = relations.refine(result)
+        except Exception as exc:  # noqa: BLE001 - the rule-based result stays valid
+            logger.warning("relations failed: %s", exc)
+            result["metadata"]["warnings"].append(f"relations failed: {exc}")
+        try:                                     # the whole resume checked against itself
+            import document_check
+            if document_check.enabled():
+                result["metadata"]["document"] = document_check.check(result)
+        except Exception as exc:  # noqa: BLE001 - the result stays valid
+            logger.warning("document check failed: %s", exc)
+            result["metadata"]["warnings"].append(f"document check failed: {exc}")
+        try:                                     # every section holds only its own kind of content
+            import section_guard
+            if section_guard.enabled():
+                result["metadata"]["section_guard"] = section_guard.check(result)
+        except Exception as exc:  # noqa: BLE001 - the result stays valid
+            logger.warning("section guard failed: %s", exc)
+            result["metadata"]["warnings"].append(f"section guard failed: {exc}")
+        try:                                     # where each final value was found
+            import evidence
+            if evidence.enabled():
+                result["metadata"]["evidence"] = evidence.build(result)
+        except Exception as exc:  # noqa: BLE001 - evidence is debug data only
+            logger.warning("evidence failed: %s", exc)
+            result["metadata"]["warnings"].append(f"evidence failed: {exc}")
+        judge = result.pop("_jobbert", None)     # JobBERT (title_validator.Judge)
+        if judge is not None:
+            result["metadata"]["jobbert"] = judge.report()
+            if judge.error:
+                result["metadata"]["warnings"].append(f"JobBERT failed: {judge.error}")
         result.pop("_text", None)
         result.pop("_lines", None)
+        result.pop("_ner_ents", None)
+        result.pop("_line_preds", None)
         for key in ("experience", "education", "volunteer", "activities"):
             for entry in result[key]:
                 entry.pop("_raw", None)
+                entry.pop("_gliner", None)
         return result
 
     # ------------------------------------------------------------------

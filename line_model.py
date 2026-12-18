@@ -350,6 +350,7 @@ class LineRefiner:
         counts: Dict[str, int] = {}
         for p in preds:
             counts[p["section"]] = counts.get(p["section"], 0) + 1
+        result["_line_preds"] = preds        # for evidence.crosscheck (BiLSTM vote); removed in _refine
         result["metadata"]["line_model"] = {"model": self.model.name, "sections": counts,
                                             "fields_filled": filled,
                                             "seconds": round(time.time() - started, 2)}

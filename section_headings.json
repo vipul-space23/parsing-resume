@@ -70,7 +70,12 @@
         "industrial experience",
         "work exposure",
         "professional exposure",
-        "career snapshot"
+        "career snapshot",
+        "assignments handled",
+        "fintech experience",
+        "details of work experience",
+        "career outline",
+        "professional details"
       ],
       "ambiguous": [
         "employers",
@@ -163,7 +168,9 @@
         "objective statement",
         "brief profile",
         "career vision",
-        "background qualifications"
+        "background qualifications",
+        "future aspiration",
+        "professional value offered"
       ],
       "ambiguous": [
         "goal",
@@ -213,7 +220,17 @@
         "areas of strength",
         "technical knowledge",
         "technical summary",
-        "skills and abilities"
+        "skills and abilities",
+        "software known",
+        "softwares known",
+        "tools and technologies used",
+        "business tools",
+        "business tool",
+        "strength",
+        "personal strengths",
+        "personal strength",
+        "personal qualities",
+        "it proficiency"
       ],
       "ambiguous": [
         "abilities",
@@ -430,7 +447,10 @@
         "personal details",
         "personal background",
         "contact information",
-        "contact details"
+        "contact details",
+        "personal dossier",
+        "personal particulars",
+        "other details"
       ],
       "ambiguous": [
         "personal"

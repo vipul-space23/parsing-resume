@@ -24,7 +24,7 @@ Every change is listed in ``metadata.verifier.corrections`` with old / new value
 Use
 ---
 CLI (parse one file, write before / after / report):
-    venv\\Scripts\\python.exe qwen_verifier.py "samples\\harsh_resume.pdf"
+    venv\\Scripts\\python.exe qwen_verifier.py "samples\\data-engineer-resume-example.pdf"
     venv\\Scripts\\python.exe qwen_verifier.py samples --limit 3      # a folder
     ... --no-ner        # rules + Docling only, then the verifier
     ... --mode fill     # only fill empty fields, never change ours
@@ -39,7 +39,7 @@ CV_VERIFY_DEVICE   cuda | cpu                     (default: cuda when available)
 CV_VERIFY_MODE     correct | fill                 (default: correct)
 CV_VERIFY_TASKS    comma list of basic_info,work_experience,education
 CV_VERIFY_PROMPT   trained | india   (india adds a guide to Indian resume formats)
-CV_VERIFY_URL      http://127.0.0.1:8765 to use qwen_server.py (GPU) instead of loading here
+CV_VERIFY_URL      http://127.0.0.1:8765 to use a separate Qwen server (GPU) instead of loading here
 """
 from __future__ import annotations
 
@@ -362,7 +362,7 @@ class QwenResumeModel:
 
 
 class RemoteQwen:
-    """The same model served by qwen_server.py (e.g. on the GPU in SmartResume's srvenv)."""
+    """The same model served by a separate server (e.g. on the GPU in SmartResume's srvenv)."""
 
     def __init__(self, url: str, timeout: float = 600.0) -> None:
         import urllib.request
@@ -671,7 +671,7 @@ def verifier_from_env() -> Optional[VerifierRefiner]:
 
 def _build(mode: Optional[str] = None, keep_debug: bool = False) -> VerifierRefiner:
     url = os.environ.get("CV_VERIFY_URL")
-    if url:                                         # model served by qwen_server.py (GPU)
+    if url:                                         # model served by a separate server (GPU)
         model: Any = RemoteQwen(url)
     else:
         model = QwenResumeModel(os.environ.get("CV_VERIFY_MODEL") or DEFAULT_MODEL,

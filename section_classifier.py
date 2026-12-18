@@ -7,6 +7,8 @@ overridden. For a heading-looking line it does not recognise, this module tries:
 
   1. dictionary, exact   section_headings.json (350 variations, editable)
   2. dictionary, fuzzy   spelling slips only ("Profesional Experiance"), ratio >= 0.88
+  2b. head noun          the last 1-3 words are a dictionary heading ("Information Technology
+                         Professional Summary" -> summary, "Fintech Experience" -> experience)
   3. MiniLM similarity   pretrained all-MiniLM-L6-v2, no training: the heading vs every
                          dictionary heading, best section must win clearly
   4. context check       the lines below: dates + job words -> experience, degree /
@@ -238,8 +240,94 @@ def context_support(lines: List[Any]) -> Dict[str, float]:
 
 
 # ---------------------------------------------------------------------------
+# Content by meaning (MiniLM): what the LINES of a section are about
+# ---------------------------------------------------------------------------
+# A few typical lines per section; every line of a section is compared with them.
+CONTENT_PROTOTYPES = {
+    "experience": ["Software Engineer at Infosys Limited, Pune, Jan 2019 - Present",
+                   "Senior Sales Executive, HDFC Bank, June 2016 to March 2019",
+                   "Assistant Manager - Operations | Tata Motors | 2015 - 2018",
+                   "Responsible for managing a team of 10 people and client deliverables",
+                   "Handled customer escalations and achieved monthly sales targets"],
+    "education": ["B.Tech in Computer Science, Pune University, 2018, CGPA 8.2",
+                  "Master of Business Administration (MBA) in Finance, 2020",
+                  "HSC, Maharashtra State Board, 2014, 78%",
+                  "Bachelor of Commerce from Mumbai University with first class"],
+    "skills": ["Python, Java, SQL, Excel, Power BI", "MS Office, Tally ERP, Advanced Excel",
+               "Communication, leadership, team management, problem solving",
+               "AutoCAD, Revit, SketchUp, Photoshop"],
+    "summary": ["Result-oriented professional with 6 years of experience in sales and marketing, "
+                "seeking a challenging role in a growing organisation",
+                "Motivated graduate looking for an opportunity to apply my skills and grow with the company"],
+    "projects": ["Developed an inventory management system using React and Node.js",
+                 "Project: Online Food Ordering App - built the backend with Django and MySQL",
+                 "Final year project on machine learning based crop prediction"],
+    "certifications": ["AWS Certified Solutions Architect - Associate, Amazon Web Services, 2021",
+                       "Completed Google Digital Marketing certification course on Coursera",
+                       "Six Sigma Green Belt training certificate"],
+    "languages": ["English, Hindi, Marathi", "English - fluent, German - basic"],
+    "contact": ["Date of Birth: 12/05/1995", "Nationality: Indian, Marital Status: Single",
+                "Address: 21, MG Road, Pune 411001", "Father's Name: Ramesh Patil"],
+    "interests": ["Reading books, travelling, playing cricket and listening to music"],
+    "awards": ["Won first prize in the national level hackathon", "Received best employee award in 2020"],
+}
+CONTENT_MIN, CONTENT_MARGIN = 0.40, 0.04
+
+
+def content_vote(texts: List[str]) -> Optional[Dict[str, float]]:
+    """Share of the lines whose meaning is closest to each section type (MiniLM), or None
+    when MiniLM is not available. A line votes only when it is clearly closest to one type."""
+    sem = get_semantic()
+    if sem is None or not texts:
+        return None
+    import numpy as np
+    proto = getattr(sem, "_content", None)
+    if proto is None:
+        kinds, sents = [], []
+        for k, lst in CONTENT_PROTOTYPES.items():
+            kinds += [k] * len(lst)
+            sents += lst
+        proto = (kinds, sem.enc.encode(sents))
+        sem._content = proto
+    kinds, mat = proto
+    texts = [t for t in texts if len(t.split()) >= 2][:40]
+    if not texts:
+        return None
+    sims = sem.enc.encode(texts) @ mat.T                    # (lines, prototypes)
+    votes: Dict[str, float] = {}
+    for row in sims:
+        best: Dict[str, float] = {}
+        for k, v in zip(kinds, row):
+            best[k] = max(best.get(k, -1.0), float(v))
+        ranked = sorted(best.items(), key=lambda x: -x[1])
+        if ranked[0][1] >= CONTENT_MIN and ranked[0][1] - ranked[1][1] >= CONTENT_MARGIN:
+            votes[ranked[0][0]] = votes.get(ranked[0][0], 0) + 1
+    return {k: round(v / len(texts), 2) for k, v in votes.items()}
+
+
+# ---------------------------------------------------------------------------
 # Decision
 # ---------------------------------------------------------------------------
+def head_noun(norm: str, d: "Dictionary") -> Optional[Tuple[str, bool, str]]:
+    """English headings end in the word that names the section: "Information Technology
+    Professional Summary" is a summary, whatever the words before it say (MiniLM averages
+    all the words and can be pulled the wrong way). -> (section, ambiguous, matched tail)."""
+    words = norm.split()
+    if len(words) < 2 or set(words) & _ENTRY_LABEL_WORDS:
+        return None                          # "Roles and Projects:" is a label inside a job
+    for n in (3, 2, 1):
+        if len(words) > n:
+            tail = " ".join(words[-n:])
+            hit = d.exact(tail)
+            if hit and not hit[1]:           # a generic tail ("exposure") proves nothing
+                return hit[0], hit[1], tail
+    return None
+
+
+_ENTRY_LABEL_WORDS = {"role", "roles", "responsibility", "responsibilities", "duties", "duty",
+                      "tasks", "task", "client", "clients", "result", "kra", "kras", "handled"}
+
+
 def classify(heading: str, below: List[Any], use_semantic: bool = True) -> Dict[str, Any]:
     """Classify an unrecognised heading -> record with ``section`` (None = unknown)."""
     import cvparsing as cv
@@ -263,6 +351,11 @@ def classify(heading: str, below: List[Any], use_semantic: bool = True) -> Dict[
         if fz:
             kind, amb, ratio, matched = fz
             conf, method = round(ratio * (0.8 if amb else 1.0), 3), "dictionary_fuzzy"
+    if kind is None and use_semantic:          # same guard as MiniLM: never on entry lines
+        hn = head_noun(norm, d)
+        if hn:
+            kind, amb, matched = hn
+            conf, method = (0.65 if amb else 0.85), "head_noun"
     second = None
     if kind is None and use_semantic:
         sem = get_semantic()
@@ -290,6 +383,8 @@ def classify(heading: str, below: List[Any], use_semantic: bool = True) -> Dict[
     elif method == "dictionary_fuzzy" and conf >= FUZZY_HIGH:
         band = "high"
     elif method == "minilm" and conf >= MINILM_HIGH:
+        band = "high"
+    elif method == "head_noun" and not amb:
         band = "high"
     elif method == "minilm" and conf < MINILM_MIN:
         band = "low"

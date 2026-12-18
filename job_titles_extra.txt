@@ -1,0 +1,88 @@
+# Titles common on Indian resumes that the US list (O*NET) lacks or words differently.
+# One per line; lines starting with # are ignored. Changing this file rebuilds the cache.
+Accounts Executive
+Senior Accounts Executive
+Accounts Assistant
+Accounts Officer
+Article Assistant
+Articled Assistant
+Articleship Trainee
+Back Office Executive
+MIS Executive
+MIS cum Back Office Executive
+Data Entry Operator
+Computer Operator
+Tally Operator
+Office Assistant
+Office Boy
+Peon
+Telecaller
+Tele Sales Executive
+Customer Care Executive
+Customer Support Executive
+Process Associate
+Process Executive
+Team Leader
+Assistant Manager
+Deputy Manager
+Deputy General Manager
+General Manager
+Branch Manager
+Relationship Manager
+Area Sales Manager
+Regional Sales Manager
+Sales Executive
+Sales Officer
+Field Sales Executive
+Business Development Executive
+Marketing Executive
+Digital Marketing Executive
+Purchase Executive
+Purchase Officer
+Store Executive
+Store Keeper
+Logistics Executive
+Export Executive
+Export Documentation Executive
+Front Office Executive
+Front Desk Executive
+Receptionist cum Admin
+Admin Executive
+HR Executive
+HR Recruiter
+HR Generalist
+Graduate Engineer Trainee
+Diploma Engineer Trainee
+Management Trainee
+Production Trainee
+Production Engineer
+Quality Engineer
+Site Engineer
+Junior Engineer
+Assistant Engineer
+Shift Incharge
+Shift Supervisor
+Site Supervisor
+Store Incharge
+ITI Fitter
+CNC Operator
+VMC Operator
+Software Engineer Trainee
+Associate Software Engineer
+System Engineer
+Web Developer
+Primary Teacher
+PRT Teacher
+TGT Teacher
+PGT Teacher
+English Teacher
+Assistant Professor
+Staff Nurse
+Medical Representative
+Pantry Boy
+Security Supervisor
+Company Secretary Trainee
+Legal Executive
+Compliance Executive
+Taxation Executive
+Audit Assistant

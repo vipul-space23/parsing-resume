@@ -1,0 +1,15 @@
+{
+  "_about": "Legal endings of company names (company_rules.py). strong: the name ends here, the text after it is an address or a note. weak: short or everyday words, trusted only at the very end of the text.",
+  "strong": [
+    "private limited", "pvt limited", "pvt. limited", "pvt ltd", "pvt. ltd", "pvt.ltd", "p ltd", "(p) ltd",
+    "(p) limited", "(p.) ltd", "(pvt) ltd", "(pvt.) ltd", "(i) pvt ltd", "(i) pvt. ltd", "(india) pvt ltd", "(india) pvt. ltd",
+    "india pvt ltd", "india private limited", "private ltd", "pvt", "ltd", "limited", "opc", "opc pvt ltd", "llp", "l.l.p",
+    "inc", "incorporated", "llc", "l.l.c", "pllc", "plc", "p.l.c", "ltd co", "gmbh", "gmbh & co. kg", "s.a.r.l", "sarl", "s.r.l", "s.p.a",
+    "b.v", "n.v", "pte ltd", "pte. ltd", "pty ltd", "pty. ltd", "sdn bhd", "bhd", "co., ltd", "fze", "fzco", "fz-llc", "wll", "w.l.l"
+  ],
+  "weak": [
+    "corp", "corporation", "co", "company", "lp", "l.p", "pc", "p.c", "cic", "ag", "kg", "s.a", "sa", "sas", "srl", "spa", "bv", "nv",
+    "ab", "as", "a/s", "oy", "aps", "pte", "pty", "kk", "k.k"
+  ],
+  "prefixes": ["m/s", "m/s.", "messrs"]
+}
